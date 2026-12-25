@@ -1,0 +1,70 @@
+[
+  {
+    "request": {
+      "op": "search",
+      "query": "Moon Train",
+      "page": 1
+    },
+    "expect": {
+      "items": [
+        {
+          "id": "1",
+          "title": "Moon Train",
+          "cover": "https://img.example/cover.jpg"
+        }
+      ],
+      "has_more": true
+    }
+  },
+  {
+    "request": {
+      "op": "search",
+      "query": "Moon Train",
+      "page": 2
+    },
+    "expect": {
+      "items": [],
+      "has_more": false
+    }
+  },
+  {
+    "request": {
+      "op": "detail",
+      "id": "1"
+    },
+    "expect": {
+      "gallery": {
+        "id": "1",
+        "title": "Moon Train",
+        "cover": "https://img.example/cover.jpg"
+      },
+      "description": "Last train home."
+    }
+  },
+  {
+    "request": {
+      "op": "chapters",
+      "id": "1"
+    },
+    "expect": [
+      {
+        "id": "ch1",
+        "title": "Departure"
+      }
+    ]
+  },
+  {
+    "request": {
+      "op": "pages",
+      "id": "ch1"
+    },
+    "expect": [
+      {
+        "url": "https://img.example/1.jpg"
+      },
+      {
+        "url": "https://img.example/2.jpg"
+      }
+    ]
+  }
+]

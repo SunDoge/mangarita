@@ -1,0 +1,22 @@
+[package]
+name = "manga-service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+manga-core.workspace = true
+manga-inference.workspace = true
+manga-ai.workspace = true
+manga-typeset.workspace = true
+plico-platform.workspace = true
+plico-renderer.workspace = true
+image.workspace = true
+snafu.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zeroize.workspace = true
+directories = "6"
+tempfile = "3"
+rusqlite = { version = "0.40.2", features = ["bundled"] }
+sha2 = "0.11"

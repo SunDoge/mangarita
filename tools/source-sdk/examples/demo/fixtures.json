@@ -1,0 +1,7 @@
+{
+  "https://library.example/search?q=Moon+Train&page=1": "{\"items\": [{\"id\": \"1\", \"title\": \"Moon Train\", \"cover\": \"https://img.example/cover.jpg\"}], \"has_more\": true}",
+  "https://library.example/search?q=Moon+Train&page=2": "{\"items\": [], \"has_more\": false}",
+  "https://library.example/books/1": "{\"gallery\": {\"id\": \"1\", \"title\": \"Moon Train\", \"cover\": \"https://img.example/cover.jpg\"}, \"description\": \"Last train home.\"}",
+  "https://library.example/books/1/chapters": "[{\"id\": \"ch1\", \"title\": \"Departure\"}]",
+  "https://library.example/chapters/ch1": "<img src=\"other\"><article><img data-src=\"/1.jpg\"><img data-src=\"https://img.example/2.jpg\"></article>"
+}

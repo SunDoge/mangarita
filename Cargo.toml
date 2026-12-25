@@ -1,0 +1,38 @@
+[workspace]
+members = ["crates/*", "apps/*"]
+default-members = ["apps/reader"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+manga-core = { path = "crates/manga-core" }
+manga-inference = { path = "crates/manga-inference" }
+manga-ai = { path = "crates/manga-ai" }
+manga-typeset = { path = "crates/manga-typeset" }
+onyxrt = { git = "https://github.com/SunDoge/onyxrt.git", rev = "65e8fc45c6fee4f0cb4d563283acf2d37ce0fd67" }
+plico = { git = "https://github.com/SunDoge/plico.git", rev = "98ea1ffc93256eedadf0bd3b4c489f68c5a6f3f9" }
+plico-ui = { git = "https://github.com/SunDoge/plico.git", rev = "98ea1ffc93256eedadf0bd3b4c489f68c5a6f3f9" }
+plico-tree = { git = "https://github.com/SunDoge/plico.git", rev = "98ea1ffc93256eedadf0bd3b4c489f68c5a6f3f9" }
+plico-platform = { git = "https://github.com/SunDoge/plico.git", rev = "98ea1ffc93256eedadf0bd3b4c489f68c5a6f3f9" }
+plico-renderer = { git = "https://github.com/SunDoge/plico.git", rev = "98ea1ffc93256eedadf0bd3b4c489f68c5a6f3f9" }
+plico-wgpu = { git = "https://github.com/SunDoge/plico.git", rev = "98ea1ffc93256eedadf0bd3b4c489f68c5a6f3f9", default-features = false }
+plico-text = { git = "https://github.com/SunDoge/plico.git", rev = "98ea1ffc93256eedadf0bd3b4c489f68c5a6f3f9", default-features = false, features = ["vertical-text"] }
+plico-desktop = { git = "https://github.com/SunDoge/plico.git", rev = "98ea1ffc93256eedadf0bd3b4c489f68c5a6f3f9", default-features = false, features = ["wgpu", "dialogs", "clipboard"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+snafu = "0.9"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+usage-rs = "7.1"
+zeroize = "1"
+
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false

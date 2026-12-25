@@ -1,0 +1,5 @@
+id = "demo"
+name = "Demo Library"
+version = "0.1.0"
+api = 1
+hosts = ["library.example", "img.example"]

@@ -1,0 +1,20 @@
+[package]
+name = "manga-typeset"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+[dependencies]
+manga-core.workspace = true
+plico-renderer.workspace = true
+plico-wgpu = { workspace = true, features = ["system-text"] }
+pollster = "1"
+plico-text.workspace = true
+image.workspace = true
+snafu.workspace = true
+unicode-segmentation = "1.12"
+kurbo = "0.13"
+peniko = "0.6"
+
+[dev-dependencies]
+usage-rs.workspace = true
+tempfile = "3"

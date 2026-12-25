@@ -1,0 +1,28 @@
+// The SDK supplies the result types and the host functions.
+const ROOT = "https://library.example";
+
+pub fn search(query: str, page: i64) -> Result<SearchPage, str> {
+    let term = url_encode(query);
+    let body = http_get("${ROOT}/search?q=${term}&page=${page}")?;
+    json::decode(SearchPage, body)
+}
+
+pub fn detail(id: str) -> Result<Detail, str> {
+    let body = http_get("${ROOT}/books/${id}")?;
+    json::decode(Detail, body)
+}
+
+pub fn chapters(id: str) -> Result<Vec<Chapter>, str> {
+    let body = http_get("${ROOT}/books/${id}/chapters")?;
+    json::decode(Vec<Chapter>, body)
+}
+
+pub fn pages(id: str) -> Result<Vec<Page>, str> {
+    let html = http_get("${ROOT}/chapters/${id}")?;
+    let links = select(html, "article img", "data-src")?;
+    let mut images = Vec<Page>();
+    for link in links.iter() {
+        images = images.push(Page { url: url_join("https://img.example/", link)? });
+    }
+    Result<Vec<Page>, str>::Ok(images)
+}

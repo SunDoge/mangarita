@@ -1,0 +1,21 @@
+[package]
+name = "manga-inference"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+[features]
+super-resolution = []
+
+[dependencies]
+manga-core.workspace = true
+image.workspace = true
+snafu.workspace = true
+onyxrt.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+usage-rs.workspace = true
+
+[[example]]
+name = "upscale_probe"
+required-features = ["super-resolution"]
