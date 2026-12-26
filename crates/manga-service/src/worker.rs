@@ -2,14 +2,10 @@ use crate::detection_cache::{self, DetectionCache};
 use manga_core::{Page, Project, Ticket, Workflow, WritingDirection};
 use plico_platform::background;
 use std::{io::Cursor, path::PathBuf, sync::Arc};
-use zeroize::Zeroizing;
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
 pub struct Remote {
-    pub key: Zeroizing<String>,
-    pub base_url: String,
-    pub vision: String,
-    pub text: String,
+    pub api: Option<manga_ai::Config>,
     pub page_context: bool,
     pub ocr: OcrSpec,
 }
@@ -34,18 +30,19 @@ struct LoadedOcr {
     ocr: manga_inference::Ocr,
 }
 pub enum Job {
+    LoadDetector(ModelSpec),
     LoadModels {
         detector: ModelSpec,
         ocr: OcrSpec,
-        save_to: Option<PathBuf>,
+        save_to: PathBuf,
     },
     SaveHistory {
         path: PathBuf,
         history: crate::settings::History,
     },
-    SaveDeepSeekKey {
+    SaveProviders {
         path: PathBuf,
-        key: Zeroizing<String>,
+        providers: crate::settings::Providers,
     },
     Open(PathBuf),
     Load(Page),
@@ -78,18 +75,18 @@ pub struct SourceSnapshot {
     pub source: String,
 }
 pub enum Event {
+    DetectorLoaded(ModelSpec),
     ModelsLoaded {
         detector: ModelSpec,
         ocr: OcrSpec,
-        saved: bool,
     },
     ModelLoadFailed {
         error: String,
         attempted_save: bool,
     },
-    DeepSeekKeySaved {
-        cleared: bool,
-    },
+    /// A background history write must never fail or finish the foreground job.
+    HistorySaved(Result<(), String>),
+    ProvidersSaved(crate::settings::Providers),
     ApiUsage {
         usage: Option<serde_json::Value>,
         failed: bool,
@@ -418,28 +415,38 @@ fn require_asset(path: &std::path::Path, name: &str) -> Result<(), String> {
     }
 }
 
-fn load_ocr(
-    cached: &mut Option<LoadedOcr>,
-    spec: &OcrSpec,
-    reload: bool,
-    emit: &impl Fn(Event),
-) -> Result<(), String> {
-    if !reload && cached.as_ref().is_some_and(|loaded| &loaded.spec == spec) {
-        return Ok(());
+fn load_detector(spec: &ModelSpec, emit: &impl Fn(Event)) -> Result<LoadedModel, String> {
+    require_asset(&spec.model, "检测模型")?;
+    if let Some(library) = &spec.library {
+        require_asset(library, " ONNX Runtime")?;
     }
+    emit(Event::Message("正在加载检测模型…".into()));
+    let detector = manga_inference::Detector::load(&spec.model, spec.library.as_deref())
+        .map_err(|error| format!("检测模型加载失败（{}）：{error}", spec.model.display()))?;
+    Ok(LoadedModel {
+        fingerprint: detection_cache::file_hash(&spec.model).ok(),
+        spec: spec.clone(),
+        detector,
+    })
+}
+
+fn check_ocr_assets(spec: &OcrSpec) -> Result<(), String> {
     require_asset(&spec.model, " OCR 模型")?;
     require_asset(&spec.vocab, " OCR 词表")?;
     if let Some(library) = &spec.library {
         require_asset(library, " ONNX Runtime")?;
     }
+    Ok(())
+}
+
+fn load_ocr(spec: &OcrSpec, emit: &impl Fn(Event)) -> Result<LoadedOcr, String> {
     emit(Event::Message("正在加载 OCR 模型…".into()));
     let ocr = manga_inference::Ocr::load(&spec.model, &spec.vocab, spec.library.as_deref())
         .map_err(|error| format!("OCR 模型加载失败（{}）：{error}", spec.model.display()))?;
-    *cached = Some(LoadedOcr {
+    Ok(LoadedOcr {
         spec: spec.clone(),
         ocr,
-    });
-    Ok(())
+    })
 }
 
 fn execute(
@@ -450,76 +457,74 @@ fn execute(
 ) -> Result<(), String> {
     let detector = &mut state.detector;
     match job {
+        Job::LoadDetector(spec) => {
+            if detector.as_ref().is_none_or(|loaded| loaded.spec != spec) {
+                match load_detector(&spec, emit) {
+                    Ok(loaded) if current() => *detector = Some(loaded),
+                    Ok(_) => return Ok(()),
+                    Err(error) => {
+                        emit(Event::ModelLoadFailed {
+                            error,
+                            attempted_save: false,
+                        });
+                        return Ok(());
+                    }
+                }
+            }
+            emit(Event::DetectorLoaded(spec));
+            Ok(())
+        }
         Job::LoadModels {
             detector: spec,
             ocr,
             save_to,
         } => {
+            // Validate both replacements before touching the active sessions or settings.
             let result = (|| {
-                let mut replacement_detector = None;
-                let mut replacement_ocr = None;
-                if save_to.is_some() || detector.as_ref().is_none_or(|loaded| loaded.spec != spec) {
-                    require_asset(&spec.model, "检测模型")?;
-                    if let Some(library) = &spec.library {
-                        require_asset(library, " ONNX Runtime")?;
-                    }
-                    emit(Event::Message("正在加载检测模型…".into()));
-                    let engine =
-                        manga_inference::Detector::load(&spec.model, spec.library.as_deref())
-                            .map_err(|error| {
-                                format!("检测模型加载失败（{}）：{error}", spec.model.display())
-                            })?;
-                    replacement_detector = Some(LoadedModel {
-                        fingerprint: detection_cache::file_hash(&spec.model).ok(),
-                        spec: spec.clone(),
-                        detector: engine,
-                    });
+                require_asset(&spec.model, "检测模型")?;
+                check_ocr_assets(&ocr)?;
+                let replacement = load_detector(&spec, emit)?;
+                if !current() {
+                    return Ok(());
                 }
-                if let Some(path) = &save_to {
-                    load_ocr(&mut replacement_ocr, &ocr, true, emit)?;
-                    if !current() {
-                        return Ok(());
-                    }
-                    let mut settings =
-                        crate::settings::Settings::load(path).map_err(|error| error.to_string())?;
-                    settings.model = spec.model.clone();
-                    settings.library = spec.library.clone();
-                    settings.ocr_model = ocr.model.clone();
-                    settings.ocr_vocab = ocr.vocab.clone();
-                    settings.save(path).map_err(|error| error.to_string())?;
-                } else {
-                    load_ocr(&mut state.ocr, &ocr, false, emit)?;
+                let next_ocr = load_ocr(&ocr, emit)?;
+                if !current() {
+                    return Ok(());
                 }
-                if let Some(loaded) = replacement_detector {
-                    *detector = Some(loaded);
-                }
-                if let Some(loaded) = replacement_ocr {
-                    state.ocr = Some(loaded);
-                }
+                let mut settings =
+                    crate::settings::Settings::load(&save_to).map_err(|error| error.to_string())?;
+                settings.model = spec.model.clone();
+                settings.library = spec.library.clone();
+                settings.ocr_model = ocr.model.clone();
+                settings.ocr_vocab = ocr.vocab.clone();
+                settings.save(&save_to).map_err(|error| error.to_string())?;
+                *detector = Some(replacement);
+                state.ocr = Some(next_ocr);
                 emit(Event::ModelsLoaded {
                     detector: spec,
                     ocr,
-                    saved: save_to.is_some(),
                 });
                 Ok::<(), String>(())
             })();
             if let Err(error) = result {
                 emit(Event::ModelLoadFailed {
                     error,
-                    attempted_save: save_to.is_some(),
+                    attempted_save: true,
                 });
             }
             Ok(())
         }
-        Job::SaveHistory { path, history } => history.save(&path).map_err(|e| e.to_string()),
-        Job::SaveDeepSeekKey { path, key } => {
-            crate::settings::save_deepseek_key(&path, &key).map_err(|error| error.to_string())?;
-            emit(Event::DeepSeekKeySaved {
-                cleared: key.is_empty(),
-            });
+        Job::SaveHistory { path, history } => {
+            emit(Event::HistorySaved(
+                history.save(&path).map_err(|e| e.to_string()),
+            ));
             Ok(())
         }
-
+        Job::SaveProviders { path, providers } => {
+            providers.save(&path).map_err(|error| error.to_string())?;
+            emit(Event::ProvidersSaved(providers));
+            Ok(())
+        }
         Job::Open(path) => open(path, current, emit),
         Job::Load(page) => {
             emit(Event::Loaded(load(&page)?));
@@ -595,25 +600,34 @@ fn execute(
             config,
         } => {
             let needs_ocr = matches!(mode, Workflow::OcrOnly | Workflow::OcrThenTranslate);
-            if needs_ocr && let Err(error) = load_ocr(&mut state.ocr, &config.ocr, false, emit) {
-                emit(Event::ModelLoadFailed {
-                    error,
-                    attempted_save: false,
-                });
-                return Ok(());
+            if needs_ocr
+                && state
+                    .ocr
+                    .as_ref()
+                    .is_none_or(|loaded| loaded.spec != config.ocr)
+            {
+                match check_ocr_assets(&config.ocr).and_then(|()| load_ocr(&config.ocr, emit)) {
+                    Ok(loaded) if current() => state.ocr = Some(loaded),
+                    Ok(_) => return Ok(()),
+                    Err(error) => {
+                        emit(Event::ModelLoadFailed {
+                            error,
+                            attempted_save: false,
+                        });
+                        return Ok(());
+                    }
+                }
             }
-            let deepseek = manga_ai::is_deepseek_endpoint(&config.base_url);
-            let mut client = (mode != Workflow::OcrOnly)
-                .then(|| {
-                    manga_ai::Client::new(manga_ai::Config {
-                        key: config.key,
-                        base_url: config.base_url,
-                        vision_model: config.vision,
-                        text_model: config.text,
-                    })
-                    .map_err(|error| error.to_string())
-                })
-                .transpose()?;
+            let deepseek = config
+                .api
+                .as_ref()
+                .is_some_and(|api| manga_ai::is_deepseek_endpoint(&api.base_url));
+            let mut client = if mode == Workflow::OcrOnly {
+                None
+            } else {
+                let api = config.api.ok_or("请先配置翻译服务商。")?;
+                Some(manga_ai::Client::new(api).map_err(|error| error.to_string())?)
+            };
             if mode == Workflow::ImageToTranslation {
                 let rgb = image::open(&page.path)
                     .map_err(|e| e.to_string())?
@@ -857,6 +871,7 @@ impl Default for Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use manga_ai::Protocol;
     use manga_core::{Origin, Rect, Region};
     use serde_json::{Value, json};
     use std::{
@@ -865,7 +880,7 @@ mod tests {
         time::Duration,
     };
 
-    fn request(socket: &mut std::net::TcpStream) -> Value {
+    fn request(socket: &mut std::net::TcpStream) -> (String, Value) {
         socket
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
@@ -895,14 +910,29 @@ mod tests {
             assert!(read > 0, "connection closed before request body");
             bytes.extend_from_slice(&chunk[..read]);
         }
-        serde_json::from_slice(&bytes[header_end..header_end + length]).unwrap()
+        (
+            String::from_utf8_lossy(&bytes[..header_end]).to_lowercase(),
+            serde_json::from_slice(&bytes[header_end..header_end + length]).unwrap(),
+        )
     }
 
-    fn respond(socket: &mut std::net::TcpStream, text: &str) {
-        let body = json!({
-            "choices": [{"finish_reason":"stop","message":{"content":text}}],
-            "usage": {"prompt_tokens":10,"completion_tokens":3}
-        })
+    fn respond(socket: &mut std::net::TcpStream, protocol: Protocol, text: &str) {
+        let body = match protocol {
+            Protocol::OpenAi => json!({
+                "choices": [{"finish_reason":"stop","message":{"content":text}}],
+                "usage": {"prompt_tokens":10,"completion_tokens":3}
+            }),
+            Protocol::Anthropic => json!({
+                "stop_reason":"end_turn",
+                "content":[
+                    {"type":"thinking","thinking":"Ignore this block"},
+                    {"type":"text","text":"```json\n"},
+                    {"type":"text","text":text},
+                    {"type":"text","text":"\n```"}
+                ],
+                "usage": {"input_tokens":10,"output_tokens":3}
+            }),
+        }
         .to_string();
         write!(
             socket,
@@ -914,18 +944,59 @@ mod tests {
     }
 
     #[test]
-    fn text_translation_batches_sources_with_page_context() {
+    fn rejects_redirects_and_redacts_echoed_credentials() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let server = std::thread::spawn(move || {
-            let mut requests = Vec::new();
             let (mut socket, _) = listener.accept().unwrap();
-            requests.push(request(&mut socket));
+            let (headers, _) = request(&mut socket);
+            assert!(headers.contains("x-api-key: test-key"));
+            let body = r#"{"error":{"message":"invalid test-key"}}"#;
+            write!(socket,
+                "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://{address}/redirect\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            ).unwrap();
+        });
+        let client = manga_ai::Client::new(manga_ai::Config {
+            protocol: Protocol::Anthropic,
+            base_url: format!("http://{address}"),
+            key: zeroize::Zeroizing::new("test-key".into()),
+            text_model: "text".into(),
+            vision_model: "vision".into(),
+        })
+        .unwrap();
+        let error = client.translate("test").unwrap_err();
+        server.join().unwrap();
+        assert!(matches!(
+            error,
+            manga_ai::Error::Response { status: 307, .. }
+        ));
+        assert!(error.to_string().contains("[REDACTED]"));
+        assert!(!error.to_string().contains("test-key"));
+    }
+
+    #[test]
+    fn text_translation_batches_sources_with_page_context() {
+        check_text_batch(Protocol::OpenAi);
+    }
+
+    #[test]
+    fn anthropic_messages_maps_text_blocks_back_to_regions() {
+        check_text_batch(Protocol::Anthropic);
+    }
+
+    fn check_text_batch(protocol: Protocol) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let received = request(&mut socket);
             respond(
                 &mut socket,
+                protocol,
                 r#"{"translations":[{"id":"2","translation":"谢谢医生"},{"id":"3","translation":"手术成功了"}]}"#,
             );
-            requests
+            received
         });
 
         let directory = tempfile::tempdir().unwrap();
@@ -963,10 +1034,13 @@ mod tests {
                 regions,
                 mode: Workflow::TextToTranslation,
                 config: Remote {
-                    key: Zeroizing::new("test-key".into()),
-                    base_url: format!("http://{address}/v1"),
-                    vision: "vision-test".into(),
-                    text: "text-test".into(),
+                    api: Some(manga_ai::Config {
+                        protocol,
+                        key: zeroize::Zeroizing::new("test-key".into()),
+                        base_url: format!("http://{address}/v1"),
+                        vision_model: "vision-test".into(),
+                        text_model: "text-test".into(),
+                    }),
                     page_context: false,
                     ocr: OcrSpec {
                         model: "unused.onnx".into(),
@@ -982,12 +1056,44 @@ mod tests {
         .unwrap();
 
         let events = events.into_inner();
-        let requests = server.join().unwrap();
-        assert_eq!(requests.len(), 1);
-        assert_eq!(requests[0]["model"], "text-test");
-        let prompt = requests[0]["messages"][1]["content"][0]["text"]
-            .as_str()
-            .unwrap();
+        let (headers, request) = server.join().unwrap();
+        assert_eq!(request["model"], "text-test");
+        assert_eq!(request["max_tokens"], 8192);
+        assert_eq!(request["stream"], false);
+        assert!(request.get("thinking").is_none());
+        assert!(request.get("reasoning").is_none());
+        assert!(request.get("response_format").is_none());
+        let prompt = match protocol {
+            Protocol::OpenAi => {
+                assert!(headers.starts_with("post /v1/chat/completions "));
+                assert!(headers.contains("authorization: bearer test-key\r\n"));
+                assert!(!headers.contains("x-api-key:"));
+                assert_eq!(request["messages"][0]["role"], "system");
+                &request["messages"][1]["content"]
+            }
+            Protocol::Anthropic => {
+                assert!(headers.starts_with("post /v1/messages "));
+                assert!(headers.contains("x-api-key: test-key\r\n"));
+                assert!(headers.contains("anthropic-version: 2023-06-01\r\n"));
+                assert!(!headers.contains("authorization:"));
+                assert!(request["system"].is_string());
+                assert_eq!(request["messages"].as_array().unwrap().len(), 1);
+                assert_eq!(request["messages"][0]["role"], "user");
+                let content = request["messages"][0]["content"].as_array().unwrap();
+                assert_eq!(content.len(), 1);
+                assert_eq!(content[0]["type"], "text");
+                &content[0]["text"]
+            }
+        }
+        .as_str()
+        .unwrap();
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Event::ApiUsage {
+                usage: Some(_),
+                failed: false
+            }
+        )));
         assert!(prompt.contains("page_context_unordered"));
         assert!(prompt.contains("先生、ありがとう"));
         assert!(prompt.contains("手術は成功した"));

@@ -24,8 +24,9 @@ pub struct Ocr {
 }
 
 impl Ocr {
+    /// Always use the paired JSON. Reject a different character ordering when
+    /// the ONNX exporter declares the expected vocabulary ID.
     pub fn load(model: &Path, vocab: &Path, library: Option<&Path>) -> Result<Self, Error> {
-        let characters = read_vocabulary(vocab)?;
         let environment = init_runtime(library)?;
         let session = environment
             .session_builder()
@@ -69,6 +70,13 @@ impl Ocr {
         if output.element_type() != ElementType::Int32 {
             return Err(contract("sequences 输出必须是 int32"));
         }
+        let metadata = session.metadata().map_err(runtime_error)?;
+        let expected = metadata
+            .custom("manga_ocr.vocab_sha256")
+            .map_err(runtime_error)?;
+        let document = fs::read_to_string(vocab)
+            .map_err(|error| contract(format!("无法读取词表 {}：{error}", vocab.display())))?;
+        let characters = parse_vocabulary(&document, expected.as_deref())?;
         Ok(Self {
             session,
             environment,
@@ -120,14 +128,19 @@ impl Ocr {
     }
 }
 
-fn read_vocabulary(path: &Path) -> Result<Vec<String>, Error> {
-    let bytes = fs::read(path).map_err(|error| contract(format!("无法读取词表：{error}")))?;
-    let value: serde_json::Value = serde_json::from_slice(&bytes)
+fn parse_vocabulary(document: &str, expected: Option<&str>) -> Result<Vec<String>, Error> {
+    let value: serde_json::Value = serde_json::from_str(document)
         .map_err(|error| contract(format!("词表 JSON 无效：{error}")))?;
+    if let Some(expected) = expected
+        && value.get("Sha256").and_then(serde_json::Value::as_str) != Some(expected)
+    {
+        return Err(contract("词表与 OCR 模型版本不匹配"));
+    }
     let characters = value
         .get("Characters")
         .and_then(serde_json::Value::as_array)
-        .ok_or_else(|| contract("词表缺少 Characters 数组"))?;
+        .filter(|chars| !chars.is_empty())
+        .ok_or_else(|| contract("词表缺少有效的 Characters 数组"))?;
     characters
         .iter()
         .map(|character| {
@@ -198,6 +211,16 @@ fn contract(message: impl Into<String>) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paired_vocabulary_must_match_the_model() {
+        let doc = r#"{"Characters":["あ","い"],"Sha256":"v1"}"#;
+        assert_eq!(parse_vocabulary(doc, Some("v1")).unwrap(), ["あ", "い"]);
+        assert!(parse_vocabulary(doc, Some("v2")).is_err());
+        assert!(parse_vocabulary(r#"{"Characters":[]}"#, None).is_err());
+        assert!(parse_vocabulary(r#"{"Characters":["あ"]}"#, Some("v1")).is_err());
+        assert!(parse_vocabulary(r#"{"Characters":["あ"]}"#, None).is_ok());
+    }
 
     #[test]
     fn decodes_characters_and_stops_at_eos() {

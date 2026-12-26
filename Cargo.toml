@@ -14,14 +14,14 @@ manga-inference = { path = "crates/manga-inference" }
 manga-ai = { path = "crates/manga-ai" }
 manga-typeset = { path = "crates/manga-typeset" }
 onyxrt = { git = "https://github.com/SunDoge/onyxrt.git", rev = "65e8fc45c6fee4f0cb4d563283acf2d37ce0fd67" }
-plico = { git = "https://github.com/SunDoge/plico.git", rev = "98ea1ffc93256eedadf0bd3b4c489f68c5a6f3f9" }
-plico-ui = { git = "https://github.com/SunDoge/plico.git", rev = "98ea1ffc93256eedadf0bd3b4c489f68c5a6f3f9" }
-plico-tree = { git = "https://github.com/SunDoge/plico.git", rev = "98ea1ffc93256eedadf0bd3b4c489f68c5a6f3f9" }
-plico-platform = { git = "https://github.com/SunDoge/plico.git", rev = "98ea1ffc93256eedadf0bd3b4c489f68c5a6f3f9" }
-plico-renderer = { git = "https://github.com/SunDoge/plico.git", rev = "98ea1ffc93256eedadf0bd3b4c489f68c5a6f3f9" }
-plico-wgpu = { git = "https://github.com/SunDoge/plico.git", rev = "98ea1ffc93256eedadf0bd3b4c489f68c5a6f3f9", default-features = false }
-plico-text = { git = "https://github.com/SunDoge/plico.git", rev = "98ea1ffc93256eedadf0bd3b4c489f68c5a6f3f9", default-features = false, features = ["vertical-text"] }
-plico-desktop = { git = "https://github.com/SunDoge/plico.git", rev = "98ea1ffc93256eedadf0bd3b4c489f68c5a6f3f9", default-features = false, features = ["wgpu", "dialogs", "clipboard"] }
+plico = { git = "https://github.com/SunDoge/plico.git", rev = "fd96d9817928bd6d23a64d41a064d58e2af2b2fc" }
+plico-ui = { git = "https://github.com/SunDoge/plico.git", rev = "fd96d9817928bd6d23a64d41a064d58e2af2b2fc" }
+plico-tree = { git = "https://github.com/SunDoge/plico.git", rev = "fd96d9817928bd6d23a64d41a064d58e2af2b2fc" }
+plico-platform = { git = "https://github.com/SunDoge/plico.git", rev = "fd96d9817928bd6d23a64d41a064d58e2af2b2fc" }
+plico-renderer = { git = "https://github.com/SunDoge/plico.git", rev = "fd96d9817928bd6d23a64d41a064d58e2af2b2fc" }
+plico-wgpu = { git = "https://github.com/SunDoge/plico.git", rev = "fd96d9817928bd6d23a64d41a064d58e2af2b2fc", default-features = false }
+plico-text = { git = "https://github.com/SunDoge/plico.git", rev = "fd96d9817928bd6d23a64d41a064d58e2af2b2fc", default-features = false, features = ["vertical-text"] }
+plico-desktop = { git = "https://github.com/SunDoge/plico.git", rev = "fd96d9817928bd6d23a64d41a064d58e2af2b2fc", default-features = false, features = ["wgpu", "dialogs", "clipboard"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 snafu = "0.9"

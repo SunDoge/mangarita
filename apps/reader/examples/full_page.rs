@@ -35,10 +35,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .collect();
     println!("Detected {} regions", regions.len());
     let mut client = manga_ai::Client::new(manga_ai::Config {
-        base_url: manga_ai::DEFAULT_BASE_URL.into(),
+        protocol: manga_ai::Protocol::OpenAi,
+        base_url: manga_ai::OPENROUTER_BASE_URL.into(),
         key: zeroize::Zeroizing::new(std::env::var("OPENROUTER_API_KEY")?),
-        vision_model: manga_ai::VISION_MODEL.into(),
-        text_model: manga_ai::TEXT_MODEL.into(),
+        vision_model: manga_ai::OPENROUTER_VISION_MODEL.into(),
+        text_model: manga_ai::OPENROUTER_TEXT_MODEL.into(),
     })?;
     let mut usage = Vec::new();
     for chunk in regions.chunks_mut(4) {

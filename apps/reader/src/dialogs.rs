@@ -68,22 +68,29 @@ impl Picker {
     }
 }
 
-impl Workspace {
-    // Keyboard shortcuts and save-before-open completions can arrive outside Ui::show.
-    pub(super) fn queue_picker(&mut self, picker: Picker) {
-        self.busy = true;
-        self.message = picker.title().into();
-        self.picker = Some((picker, None));
-    }
-
-    pub(super) fn show_picker(&mut self, ui: &mut Ui<'_>) {
-        if let Some((picker, reply)) = &mut self.picker {
+impl Foreground {
+    pub fn show_picker(&mut self, ui: &mut Ui<'_>) {
+        if let Self::Picking { picker, reply } = self {
             reply.get_or_insert_with(|| picker.show(ui));
         }
     }
+}
+
+impl Workspace {
+    // Keyboard shortcuts and save-before-open completions can arrive outside Ui::show.
+    pub(super) fn queue_picker(&mut self, picker: Picker) {
+        self.message = picker.title().into();
+        self.foreground = Foreground::Picking {
+            picker,
+            reply: None,
+        };
+    }
 
     pub(super) fn collect_picker(&mut self) {
-        let Some((_, Some(reply))) = &mut self.picker else {
+        let Foreground::Picking {
+            reply: Some(reply), ..
+        } = &mut self.foreground
+        else {
             return;
         };
         let result = match reply {
@@ -93,14 +100,13 @@ impl Workspace {
             Reply::Path(dialog) => dialog.take(),
         };
         let Some(result) = result else { return };
-        let (picker, _) = self.picker.take().unwrap();
-        self.busy = false;
+        let Foreground::Picking { picker, .. } = std::mem::take(&mut self.foreground) else {
+            return;
+        };
         let path = match result {
             Ok(Some(path)) => PathBuf::from(path),
             other => {
-                self.saving_revision = None;
-                self.opening_revision = None;
-                self.pending_open = None;
+                self.document.cancel_io();
                 self.message = match other {
                     Err(error) => format!("{}失败：{error}", picker.title()),
                     _ => format!("已取消{}", picker.title()),
@@ -111,13 +117,8 @@ impl Workspace {
         match picker {
             Picker::OpenFile | Picker::OpenFolder => self.start(Job::Open(path)),
             Picker::Models => {
-                self.model_form.detector = model_path_label(path.join("text.onnx"));
-                self.model_form.ocr = model_path_label(path.join("ocr.onnx"));
-                self.model_form.vocab = model_path_label(path.join("ocr-vocab.json"));
-                let library = path.join(settings::ort_library_filename());
-                if library.is_file() {
-                    self.model_form.runtime = model_path_label(library);
-                }
+                self.models.form.choose_folder(&path);
+                self.models.error = None;
                 self.message = "已选择模型目录，请加载并保存。".into();
             }
             Picker::Save(project, _) => self.start(Job::Save(project, path)),

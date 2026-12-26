@@ -1,4 +1,6 @@
-//! User-wide settings and local DeepSeek credentials.
+//! User-wide settings and local translation profiles.
+mod providers;
+pub use providers::{Preset, Provider, Providers};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
@@ -198,7 +200,11 @@ pub enum Error {
     Json { source: serde_json::Error },
     #[snafu(display("设置版本或内容无效"))]
     Invalid,
-    #[snafu(display("密钥文件格式无效，请重新填写并保存。"))]
+    #[snafu(display("{reason}"))]
+    Provider { reason: &'static str },
+    #[snafu(display("{source}"))]
+    Api { source: manga_ai::Error },
+    #[snafu(display("密钥文件格式无效，请检查 credentials.json。"))]
     Credentials,
 }
 impl Settings {
@@ -262,39 +268,6 @@ impl AppPaths {
     pub fn credentials_file(&self) -> PathBuf {
         self.config.with_file_name("credentials.json")
     }
-}
-
-pub fn load_deepseek_key(path: &Path) -> Result<Option<Zeroizing<String>>, Error> {
-    #[derive(Deserialize)]
-    struct Credentials {
-        deepseek_api_key: Option<String>,
-    }
-    let bytes = match std::fs::read(path) {
-        Ok(bytes) => Zeroizing::new(bytes),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(source) => return Err(Error::Io { source }),
-    };
-    let credentials: Credentials =
-        serde_json::from_slice(&bytes).map_err(|_| Error::Credentials)?;
-    Ok(credentials
-        .deepseek_api_key
-        .map(Zeroizing::new)
-        .filter(|key| !key.trim().is_empty()))
-}
-
-pub fn save_deepseek_key(path: &Path, key: &str) -> Result<(), Error> {
-    #[derive(Serialize)]
-    struct Credentials<'a> {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        deepseek_api_key: Option<&'a str>,
-    }
-    let key = key.trim();
-    write_json(
-        &Credentials {
-            deepseek_api_key: (!key.is_empty()).then_some(key),
-        },
-        path,
-    )
 }
 
 #[cfg(test)]
@@ -415,27 +388,6 @@ mod tests {
                 .model,
             external
         );
-    }
-    #[test]
-    fn credentials_round_trip_replace_and_clear() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("credentials.json");
-        assert!(load_deepseek_key(&path).unwrap().is_none());
-        save_deepseek_key(&path, " fixture-token ").unwrap();
-        assert_eq!(
-            load_deepseek_key(&path).unwrap().unwrap().as_str(),
-            "fixture-token"
-        );
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(
-                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-                0o600
-            );
-        }
-        save_deepseek_key(&path, "").unwrap();
-        assert!(load_deepseek_key(&path).unwrap().is_none());
     }
     #[test]
     fn history_is_deduplicated_recent_first_and_bounded() {

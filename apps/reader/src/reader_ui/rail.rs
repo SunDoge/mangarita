@@ -4,10 +4,23 @@ const THUMB_WIDTH: f32 = 52.;
 const THUMB_HEIGHT: f32 = 74.;
 const PAGE_HEIGHT: f32 = THUMB_HEIGHT + 12.;
 
-impl Workspace {
+pub(super) struct PageRail<'a> {
+    pub pages: &'a [Page],
+    pub thumbnails: &'a std::collections::HashMap<u64, ImageAsset>,
+    pub current: usize,
+    pub busy: bool,
+}
+
+pub(super) struct Output {
+    pub selected: Option<usize>,
+    pub rendered: std::ops::Range<usize>,
+}
+
+impl PageRail<'_> {
     #[component]
     #[rustfmt::skip]
-    pub(super) fn sidebar(&mut self, ui: &mut Ui<'_>) {
+    pub fn show(&self, ui: &mut Ui<'_>) -> Output {
+        let mut selected = None;
         column().width(PAGES_WIDTH).height_full().background(Color::Panel).padding_x(8.).shrink(0.).show(ui, |ui| {
             row().height(PANE_HEADER).shrink(0.).padding_left(4.).gap(4.).align(Align::Center).show(ui, |ui| {
                 TextRole::Headline.text("页面").grow(1.).show(ui);
@@ -15,39 +28,39 @@ impl Workspace {
                     ui,
                     "上一页",
                     &icons::CHEVRON_LEFT,
-                    self.busy || self.page == 0,
-                ) && let Some(index) = self.page.checked_sub(1)
+                    self.busy || self.current == 0,
+                ) && let Some(index) = self.current.checked_sub(1)
                 {
-                    self.go_to_page(index);
+                    selected = Some(index);
                 }
-                let last = self.page + 1 >= self.project.pages.len();
+                let last = self.current + 1 >= self.pages.len();
                 if tool_button(ui, "下一页", &icons::CHEVRON_RIGHT, self.busy || last) {
-                    self.go_to_page(self.page + 1);
+                    selected = Some(self.current + 1);
                 }
             });
-            let mut selected = None;
-            let reveal = ui.local(|| None,
-                |last, _| (last.replace(self.page) != Some(self.page)).then_some(self.page));
-            let (_, rendered) = each(0..self.project.pages.len()).key(|i| self.project.pages[i].id)
-                .item_height(PAGE_HEIGHT + 4.).reveal(reveal).show_with_range(ui, |ui, index| {
+            let reveal = ui.local(
+                || None,
+                |last, _| {
+                    (last.replace(self.current) != Some(self.current)).then_some(self.current)
+                },
+            );
+            let (_, rendered) = each(0..self.pages.len()).key(|i| self.pages[i].id).item_height(PAGE_HEIGHT + 4.)
+                .reveal(reveal).show_with_range(ui, |ui, index| {
                 if self.page_item(ui, index) {
                     selected = Some(index);
                 }
             });
-            self.request_thumbnails(rendered);
-            if let Some(index) = selected {
-                self.go_to_page(index);
-            }
-        });
+            Output { selected, rendered }
+        }).inner
     }
 
     #[component]
     #[rustfmt::skip]
     fn page_item(&self, ui: &mut Ui<'_>, index: usize) -> bool {
-        let page = &self.project.pages[index];
-        let on = self.page == index;
+        let page = &self.pages[index];
+        let on = self.current == index;
         list_row(format!("选择页面 {}", index + 1), on, PAGE_HEIGHT).disabled(self.busy).show_children(ui, |ui| {
-            if let Some(asset) = self.thumbs.get(&page.id) {
+            if let Some(asset) = self.thumbnails.get(&page.id) {
                 image(asset).size(THUMB_WIDTH, THUMB_HEIGHT).show(ui);
             } else {
                 column().width(THUMB_WIDTH).height(THUMB_HEIGHT).shrink(0.).background(Color::Control).radius(4.)

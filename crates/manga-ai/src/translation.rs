@@ -90,6 +90,13 @@ fn parse_limits(
     targets: &[(u64, usize)],
     allow_blank: bool,
 ) -> Result<Vec<Translation>, Error> {
+    // Some compatible endpoints always fence JSON, even in text-only mode.
+    let text = text.trim();
+    let text = text
+        .strip_prefix("```json")
+        .or_else(|| text.strip_prefix("```"))
+        .and_then(|body| body.strip_suffix("```"))
+        .map_or(text, str::trim);
     let response: Envelope =
         serde_json::from_str(text).map_err(|_| error("响应不是约定的 JSON 对象"))?;
     let expected: HashMap<_, _> = targets.iter().map(|u| (u.0.to_string(), u)).collect();
@@ -151,11 +158,11 @@ impl Client {
         ];
         if let Some(image) = page_context {
             content.push(json!({"type":"text","text":"page_context（只供参考）"}));
-            content.push(super::image_attachment(image)?);
+            content.push(super::image_attachment(image, self.protocol)?);
         }
         for target in targets {
             content.push(json!({"type":"text","text":format!("target id={}",target.id)}));
-            content.push(super::image_attachment(&target.image)?);
+            content.push(super::image_attachment(&target.image, self.protocol)?);
         }
         let response = self.complete_formatted(&self.vision, Value::Array(content), 8192, true)?;
         let limits: Vec<_> = targets.iter().map(|u| (u.id, 2000)).collect();

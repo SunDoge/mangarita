@@ -5,11 +5,15 @@ Mangarita Linux x64
 2. 确认系统已安装 Pango、Fontconfig、Vulkan 加载器和可用的 GPU 驱动。
 3. 双击 mangarita 或从终端运行 ./mangarita。
 4. 打开漫画图片，应用会用随包附带的模型在本机检测和识别文字。
-5. 在设置填入 DeepSeek API 密钥，返回工作台点击“翻译全部”。
+5. 在“设置 → 翻译服务 → 添加服务商”选择预设或自定义接口，填写密钥，选择或输入模型 ID，点击“添加”。通过列表开关启用或停用服务商。
+6. 返回工作台，选择已启用的服务商，点击“翻译全部”。
 
 应用通过 XDG 目录保存设置、数据和缓存。默认分别位于
 ~/.config/mangarita、~/.local/share/mangarita 和 ~/.cache/mangarita。
+服务商配置及密钥以明文写入配置目录的 credentials.json。
 运行库和模型的位置相对于可执行文件解析。
+如需更换模型，在“设置 → 本地模型 → 从 ModelScope 下载”选择“下载并使用”。
+新模型和配套的独立词表保存在数据目录的 models/ 下，可离线使用。
 
 Mangarita 自身使用 Apache License 2.0，许可与版权声明见 LICENSE 和 NOTICE。
 随包附带的文字检测模型和 OCR 模型使用 Manga109-s 数据集训练。

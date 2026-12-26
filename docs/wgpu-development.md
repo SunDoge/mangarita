@@ -1,8 +1,31 @@
 # wgpu 工作台与开发验证
 
-工作台使用 Plico 0.10.2（提交 `98ea1ffc`）。`Workspace` 实现 `plico_tree::TreeView`，桌面入口使用 `run_tree`，后台任务使用 `plico_platform::background`，界面测试使用 `TreeTester`。
+工作台使用 Plico 0.11.0（提交 `fd96d981`）。`Workspace` 实现 `plico_tree::TreeView`，桌面入口使用 `run_tree`，后台任务使用 `plico_platform::background`，界面测试使用 `TreeTester`。
+
+## 开发入口
+
+```sh
+cargo run --locked -- --input /path/to/comic.manga
+cargo run --locked -- --detect /path/to/page.png
+```
+
+`--input` 可以打开图片、文件夹或工程。`--detect` 在命令行输出原图坐标的检测结果。运行库需要 ONNX Runtime C API 32 或更高版本，旧模型包可以保留模型和词表，单独更新动态库。可通过 `ORT_DYLIB_PATH` 指定库文件。
+
+开发构建对应用和依赖分别使用优化等级 1 和 2。需要完整调试信息时，将 `Cargo.toml` 中 `[profile.dev]` 的 `debug` 改为 `2`。若要调试依赖，同步调整 `[profile.dev.package."*"]`。切换配置后的首次重建耗时应单独记录。
+
+[离屏场景预览](preview.md) · [系统竖排与 GPU 合成](native-typesetting.md) · [打包与发布](release.md)
 
 ## 界面与渲染
+
+### 本地模型
+
+「从 ModelScope 下载」通过 Artim 的 ModelScope 后端拉取两个公开仓库的元数据。启动和打开漫画时不联网。只选一种模型会填入对应的路径，方便与本地文件搭配。两种都选时，后台先校验制品，再创建两个 ONNX 会话，均成功后才替换当前配置。
+
+- 检测列表仅提供能接收置信度和 NMS 阈值的 YOLOX 导出，跳过存档用的 Tiny。默认置信度为 0.25，NMS 阈值为 0.65。
+- 日文 OCR 和独立 JSON 词表由 `vocabulary_sha256` 配对。该值标识字符顺序，文件完整性由 Artim 校验。词表未单独发布或没有匹配项时，该 OCR 版本不会列出。
+- 模型在应用数据目录的 `models/` 下按仓库保存。便携版使用 `data/models/`，移动时保留整个目录。刷新失败会保留已获取的列表，已下载的模型可离线重新加载。
+
+### 工作台
 
 - `plico-desktop` 只显式开启 `wgpu`、`dialogs`、`clipboard`，分别提供渲染、文件选择和剪贴板操作。横排文字和竖排图层通过场景叠加到原图，详见 [系统竖排与 wgpu 合成](native-typesetting.md)。
 - 通用控件来自 `plico_ui::nova`。首页和设置页共用卡片和输入框，页面缩略图和 OCR 区域共用带内嵌焦点环的列表项。工具按钮保留可访问名称和悬停提示，未保存提示使用 `nova::dialog`。

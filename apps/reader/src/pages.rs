@@ -1,115 +1,214 @@
-//! Shared window chrome and the document-open confirmation.
+//! Window chrome, page composition and dispatch of UI actions.
 use super::*;
-use plico::Route;
 
+mod chrome;
 mod home;
+mod model_catalog;
+mod model_picker;
 mod preferences;
+mod provider_dialog;
+mod translation;
 
 pub(super) const NAV_HEIGHT: f32 = 56.;
 pub(super) const STATUS_HEIGHT: f32 = 32.;
 
-const MARK: plico::SvgAsset = plico::SvgAsset::new(
-    r##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
-    <path fill="#bb2551" d="M2 3h28v22H13l-8 6v-6H2z"/>
-    <path fill="white" d="M6 21V7h4l6 8 6-8h4v14h-4v-8l-6 8-6-8v8z"/></svg>"##,
-);
-
-enum OpenDecision {
-    Cancel,
-    Discard,
-    Save,
-}
-
 impl Workspace {
     #[component]
-    #[rustfmt::skip]
-    pub(super) fn navigation(&mut self, ui: &mut Ui<'_>) {
-        row().height(NAV_HEIGHT).padding_x(20.).gap(8.).align(Align::Center).background(Color::Panel)
-            .shrink(0.).show(ui, |ui| {
-                svg(&MARK).size(28., 28.).show(ui);
-                TextRole::Title2.emphasized().text("Mangarita").show(ui);
-                box_().width(16.).show(ui);
-                for (route, glyph) in [
-                    (Screen::Home, &icons::HOUSE),
-                    (Screen::Reader, &icons::BOOK_OPEN),
-                    (Screen::Settings, &icons::SLIDERS_HORIZONTAL),
-                ] {
-                    let active = self.router.show(route);
-                    let tab = nova::button(route.label()).icon(glyph).key(route.id()).ghost().selected(active);
-                    let tab = if active {
-                        tab.text_color(Color::Accent).background(Color::Selection).hover_background(Color::Selection)
-                    } else {
-                        tab
-                    };
-                    if tab.show(ui).clicked() {
-                        self.router.go(route);
-                    }
-                }
-                spacer().show(ui);
-                if self.router.can_back()
-                    && nova::button("返回").icon(&icons::ARROW_LEFT).ghost().show(ui).clicked()
-                {
-                    self.router.back();
-                }
-            });
-    }
-
-    #[component]
-    #[rustfmt::skip]
-    pub(super) fn status_bar(&self, ui: &mut Ui<'_>) {
-        let error = self.open_error.as_deref().or(self.preview_message.as_deref());
-        let color = if error.is_some() {
-            Color::Danger
-        } else if self.busy { Color::Accent } else { Color::Muted };
-        row().height(STATUS_HEIGHT).padding_x(nova::INSET).gap(12.).align(Align::Center).background(Color::Panel)
-            .shrink(0.).show(ui, |ui| {
-                TextRole::Caption.text(error.unwrap_or(&self.message)).color(color).ellipsis(true).grow(1.).show(ui);
-                let usage = &self.usage;
-                if usage.requests > 0 {
-                    let extra = if usage.unpriced > 0 { " + 未知费用" } else { "" };
-                    let cost = usage.reported_cost;
-                    let (requests, input, output) =
-                        (usage.requests, usage.input_tokens, usage.output_tokens);
-                    fmt!("{requests} 请求 · {input} / {output} token · ${cost:.6}{extra}").font_size(12.)
-                        .color(Color::Muted).show(ui);
-                }
-            });
-    }
-
-    #[component]
-    #[rustfmt::skip]
-    pub(super) fn confirm_open_dialog(&mut self, ui: &mut Ui<'_>) {
-        let title = "工程有未保存的更改";
-        let response = nova::dialog(title, self.open_confirmation).width(468.)
-            .dismiss_on_backdrop(false).show(ui, |ui| {
-                column().width_full().gap(6.).show(ui, |ui| {
-                    TextRole::Title3.emphasized().text(title).aria_heading(2).show(ui);
-                    TextRole::Body.text("在打开其他漫画前，保存当前工程以保留标框、原文和译文。").color(Color::Muted).show(ui);
-                });
-                let mut decision = None;
-                row().width_full().gap(8.).wrap(true).justify(Justify::End).show(ui, |ui| {
-                    if nova::button("取消").ghost().show(ui).clicked() {
-                        decision = Some(OpenDecision::Cancel);
-                    }
-                    if nova::button("放弃更改").ghost().text_color(Color::Danger).show(ui).clicked() {
-                        decision = Some(OpenDecision::Discard);
-                    }
-                    if nova::button("保存后打开").primary().show(ui).clicked() {
-                        decision = Some(OpenDecision::Save);
-                    }
-                });
-                decision
-            });
-        if response.dismissed() {
-            self.open_confirmation = false;
-            self.pending_open = None;
+    pub(super) fn home_page(&mut self, ui: &mut Ui<'_>, height: f32) {
+        let page = self.editor.page;
+        let current = self
+            .project
+            .pages
+            .get(page)
+            .map(|item| (self.document.path.as_deref().unwrap_or(&item.path), page));
+        let mut home = home::HomePage {
+            path: &mut self.home.path,
+            history: &self.home.history,
+            history_error: self.home.history_error.as_deref(),
+            current,
+            error: self.document.error.as_deref(),
+            busy: self.foreground.busy(),
+        };
+        if let Some(action) = home.show(ui, height) {
+            self.home_action(action);
+            ui.request_rebuild();
         }
-        if let Some(decision) = response.inner.flatten() {
-            self.open_confirmation = false;
+    }
+
+    #[component]
+    pub(super) fn empty_reader(&mut self, ui: &mut Ui<'_>, height: f32) {
+        if let Some(action) = home::empty_reader(ui, height, self.foreground.busy()) {
+            self.home_action(action);
+            ui.request_rebuild();
+        }
+    }
+
+    fn home_action(&mut self, action: home::Action) {
+        use home::Action;
+        match action {
+            Action::File => self.pick_open(false),
+            Action::Folder => self.pick_open(true),
+            Action::Open(path) => self.open(path),
+            Action::ClearHistory => {
+                self.home.history.entries.clear();
+                self.save_history();
+            }
+            Action::Resume => {
+                self.router.go(Screen::Reader);
+            }
+        }
+    }
+
+    #[component]
+    #[rustfmt::skip]
+    pub(super) fn settings_page(&mut self, ui: &mut Ui<'_>, height: f32) {
+        page_body(ui, height, 800., |ui| {
+            column().gap(6.).show(ui, |ui| {
+                TextRole::LargeTitle.emphasized().text("设置").show(ui);
+                TextRole::Body.text("识别和排版在本机完成。只有主动翻译时才会发送文字。").color(Color::Muted).show(ui);
+            });
+            let mut models = preferences::ModelSettings {
+                form: &mut self.models.form,
+                error: self.models.error.as_deref(),
+                loading: matches!(self.foreground, Foreground::LoadingModels),
+                status: &self.message,
+                busy: self.foreground.busy(),
+                read_only: self.paths.is_none(),
+            };
+            match models.show(ui) {
+                Some(preferences::Action::Browse) => {
+                    self.browse_models();
+                    ui.request_rebuild();
+                }
+                Some(preferences::Action::ChooseFolder) => self.queue_picker(Picker::Models),
+                Some(preferences::Action::Save) => self.save_models(),
+                None => {}
+            }
+            self.translation_settings(ui);
+        });
+    }
+
+    #[component]
+    pub(super) fn model_dialog(&mut self, ui: &mut Ui<'_>) {
+        use model_catalog::Action;
+        let Some(action) = model_catalog::dialog(ui, self.models.downloads.as_ref()) else {
+            return;
+        };
+        let Some(downloads) = &mut self.models.downloads else {
+            return;
+        };
+        match action {
+            Action::Refresh => downloads.refresh(),
+            Action::Select(index) => downloads.toggle(index),
+            Action::Download => downloads.download(),
+            Action::Cancel => self.models.downloads = None,
+        }
+        ui.request_rebuild();
+    }
+
+    #[component]
+    fn translation_settings(&mut self, ui: &mut Ui<'_>) {
+        use translation::Action;
+        let reveal = self.providers.reveal.take();
+        let list = translation::ProviderList {
+            rows: self
+                .providers
+                .saved
+                .entries()
+                .iter()
+                .map(|p| translation::ProviderRow {
+                    name: &p.name,
+                    model: &p.model,
+                    enabled: p.enabled,
+                    status: self.providers.key_status(p),
+                })
+                .collect(),
+            reveal,
+            error: if self.providers.dialog.is_none() {
+                self.providers.error.as_deref()
+            } else {
+                None
+            },
+            busy: self.foreground.busy(),
+            read_only: self.paths.is_none(),
+            can_return: !self.project.pages.is_empty(),
+        };
+        let Some(action) = list.show(ui) else {
+            return;
+        };
+        match action {
+            Action::Back => {
+                self.router.go(Screen::Reader);
+            }
+            Action::Add => self.providers.add(),
+            Action::Edit(index) => self.providers.edit(index),
+            Action::Delete(index) => self.providers.confirm_delete(index),
+            Action::Enable(index, enabled) => self.set_provider_enabled(index, enabled),
+        }
+        ui.request_rebuild();
+    }
+
+    #[component]
+    pub(super) fn provider_dialog(&mut self, ui: &mut Ui<'_>) {
+        use provider_dialog::Action;
+        let mut dialog = provider_dialog::ProviderDialog {
+            dialog: self.providers.dialog.as_mut(),
+            error: self.providers.error.as_deref(),
+            busy: matches!(self.foreground, Foreground::SavingProviders),
+            read_only: self.paths.is_none(),
+        };
+        let Some(action) = dialog.show(ui) else {
+            return;
+        };
+        match action {
+            Action::Choose(editing) => self
+                .providers
+                .show(Some(providers::Dialog::Choose { editing })),
+            Action::Configure(template) => self.providers.select_template(template),
+            Action::Cancel => self.providers.show(None),
+            Action::Fetch => self.providers.fetch_models(),
+            Action::Save if self.paths.is_none() => return,
+            Action::Save => self.save_provider(),
+            Action::Delete(index) => self.remove_provider(index),
+        }
+        ui.request_rebuild();
+    }
+
+    #[component]
+    pub(super) fn navigation(&mut self, ui: &mut Ui<'_>) {
+        match chrome::navigation(ui, self.router.current(), self.router.can_back()) {
+            Some(chrome::Navigation::Go(screen)) => self.navigate(screen),
+            Some(chrome::Navigation::Back) => {
+                self.router.back();
+            }
+            None => {}
+        }
+    }
+
+    #[component]
+    pub(super) fn status_bar(&self, ui: &mut Ui<'_>) {
+        chrome::StatusBar {
+            message: &self.message,
+            error: self
+                .document
+                .error
+                .as_deref()
+                .or(self.canvas.warning.as_deref()),
+            busy: self.foreground.busy(),
+            usage: &self.usage,
+        }
+        .show(ui);
+    }
+
+    #[component]
+    pub(super) fn confirm_open_dialog(&mut self, ui: &mut Ui<'_>) {
+        use chrome::OpenDecision;
+        if let Some(decision) = chrome::confirm_open(ui, self.document.confirming) {
+            self.document.confirming = false;
             match decision {
-                OpenDecision::Cancel => self.pending_open = None,
+                OpenDecision::Cancel => self.document.pending_open = None,
                 OpenDecision::Discard => {
-                    if let Some(request) = self.pending_open.take() {
+                    if let Some(request) = self.document.pending_open.take() {
                         self.open_document(request);
                     }
                 }
@@ -127,4 +226,17 @@ fn page_body(ui: &mut Ui<'_>, height: f32, max_width: f32, content: impl FnOnce(
             column().width_full().max_width(max_width).gap(20.).shrink(0.).show(ui, content);
         });
     });
+}
+
+#[component]
+#[rustfmt::skip]
+pub(super) fn tool_button(
+    ui: &mut Ui<'_>,
+    name: &'static str,
+    glyph: &'static plico::SvgAsset,
+    disabled: bool,
+) -> bool {
+    nova::icon_button(name).tooltip(name).disabled(disabled).show_children(ui, |ui| {
+        icon(glyph).size(nova::ICON_SIZE, nova::ICON_SIZE).show(ui);
+    }).response.clicked()
 }

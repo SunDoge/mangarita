@@ -10,6 +10,7 @@ manga-inference.workspace = true
 manga-ai.workspace = true
 manga-typeset.workspace = true
 plico.workspace = true
+plico-platform.workspace = true
 plico-tree.workspace = true
 plico-ui.workspace = true
 plico-renderer.workspace = true

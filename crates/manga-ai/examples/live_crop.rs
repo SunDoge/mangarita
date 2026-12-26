@@ -27,10 +27,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let key = zeroize::Zeroizing::new(std::env::var("OPENROUTER_API_KEY")?);
     let mut client = Client::new(Config {
-        base_url: manga_ai::DEFAULT_BASE_URL.into(),
+        protocol: manga_ai::Protocol::OpenAi,
+        base_url: manga_ai::OPENROUTER_BASE_URL.into(),
         key,
-        vision_model: manga_ai::VISION_MODEL.into(),
-        text_model: manga_ai::TEXT_MODEL.into(),
+        vision_model: manga_ai::OPENROUTER_VISION_MODEL.into(),
+        text_model: manga_ai::OPENROUTER_TEXT_MODEL.into(),
     })?;
     let image = image::open(options.input)?.to_rgb8();
     let start = Instant::now();
