@@ -4,7 +4,9 @@
 
 ## 快速开始
 
-发行包已包含模型和运行库。解压后按 [Windows](packaging/windows/README.txt) 或 [Linux](packaging/linux/README.txt) 的说明启动。
+发行包包含 ONNX Runtime，模型和词表单独下载。解压后按 [Windows](packaging/windows/README.txt)、[macOS](packaging/macos/README.txt) 或 [Linux](packaging/linux/README.txt) 的说明启动。
+
+首次使用时，打开「设置 → 本地模型 → 从 ModelScope 下载」，选择「下载并使用」。Mangarita 通过 [Artim](https://github.com/SunDoge/artim) 获取[检测模型](https://modelscope.cn/models/SunDoge/yolox-manga-text-detection)和[日文 OCR 模型](https://modelscope.cn/models/SunDoge/manga-bubble-ocr)，自动匹配独立词表。下载后可离线识别。也可选择本地模型目录。
 
 1. **校对原文**　打开图片、文件夹或 `.manga` 工程，在右侧校对 OCR 结果。漏识别的文字可以用「画框」补选。
 2. **翻译整页**　在「设置 → 翻译服务」[添加服务商](docs/translation-fill.md#翻译服务商)，选择 DeepSeek、OpenRouter、OpenAI、Anthropic 预设或自定义接口。在工作台选择已启用的服务商，点击「翻译全部」。
@@ -22,11 +24,9 @@ cargo run --locked
 
 源码不含模型和运行库。将 [ONNX Runtime](https://github.com/microsoft/onnxruntime/releases/tag/v1.32.0) 1.32.0 或更高版本的动态库放入 `models/`，或用 `ORT_DYLIB_PATH` 指定路径。
 
-打开「设置 → 本地模型 → 从 ModelScope 下载」，选择「下载并使用」。Mangarita 通过 [Artim](https://github.com/SunDoge/artim) 获取[检测模型](https://modelscope.cn/models/SunDoge/yolox-manga-text-detection)和[日文 OCR 模型](https://modelscope.cn/models/SunDoge/manga-bubble-ocr)，自动匹配独立词表。下载后可离线识别。
+打开漫画时按需加载检测模型，首次识别文字时再加载 OCR 和词表。
 
-打开漫画时按需加载检测模型，首次识别文字时再加载 OCR 和词表。也可以在「本地模型」选择目录，点击「加载并保存」验证整套模型。验证失败时保留原配置。
-
-也可以选择包含 `text.onnx`、`ocr.onnx` 和 `ocr-vocab.json`（或 `vocab.json`）的目录，再点「加载并保存」。
+也可以选择包含 `text.onnx`、`ocr.onnx` 和 `ocr-vocab.json`（或 `vocab.json`）的目录，再点「加载并保存」。验证失败时保留原配置。
 
 ## 文档
 

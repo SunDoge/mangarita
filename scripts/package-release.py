@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package a compiled Mangarita executable and its ONNX assets."""
+"""Package a compiled Mangarita executable with ONNX Runtime, without model weights."""
 
 import argparse
 import hashlib
@@ -8,13 +8,12 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 from zipfile import ZipFile
-import zlib
 
 
 ROOT = Path(__file__).resolve().parent.parent
-MODEL_FILES = ("text.onnx", "ocr.onnx", "ocr-vocab.json")
 RUNTIMES = {
     "windows": ("onnxruntime.dll", "onnxruntime_providers_shared.dll"),
     "linux": ("libonnxruntime.so", "libonnxruntime_providers_shared.so"),
@@ -24,16 +23,6 @@ RUNTIMES = {
 def copy_entry(archive, name, destination):
     with archive.open(name) as source, destination.open("wb") as output:
         shutil.copyfileobj(source, output)
-
-
-def copy_models(source, destination):
-    if source.is_dir():
-        for name in MODEL_FILES:
-            shutil.copyfile(source / name, destination / name)
-        return
-    with ZipFile(source) as archive:
-        for name in MODEL_FILES:
-            copy_entry(archive, name, destination / name)
 
 
 def copy_runtime(source, destination, platform):
@@ -86,23 +75,18 @@ def check_windows_runtime(path):
         raise ValueError(f"ONNX Runtime {version} is too old. Use 1.32.0 or newer (C API 32).")
 
 
-def smoke_test(executable, working_directory):
-    def chunk(kind, data):
-        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
-
-    # A synthetic page exercises both bundled ONNX sessions without a display or API key.
-    sample = working_directory / "sample.png"
-    width, height = 128, 128
-    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
-    row = b"\x00" + b"\xff" * (width * 3)
-    sample.write_bytes(
-        b"\x89PNG\r\n\x1a\n"
-        + chunk(b"IHDR", header)
-        + chunk(b"IDAT", zlib.compress(row * height))
-        + chunk(b"IEND", b"")
-    )
-    for option in ("--detect", "--ocr"):
-        subprocess.run([executable, option, sample], cwd=working_directory, check=True, timeout=120)
+def smoke_test(executable, library, working_directory):
+    subprocess.run([executable, "--help"], cwd=working_directory, check=True, timeout=30)
+    # A child process releases the DLL before the staging directory is removed on Windows.
+    probe = """
+import ctypes, sys
+ort = ctypes.CDLL(sys.argv[1])
+ort.OrtGetApiBase.restype = ctypes.POINTER(ctypes.c_void_p)
+get_api = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_uint32)(ort.OrtGetApiBase()[0])
+if not get_api(32):
+    raise RuntimeError("ONNX Runtime C API 32 unavailable")
+"""
+    subprocess.run([sys.executable, "-c", probe, library], cwd=working_directory, check=True, timeout=30)
 
 
 def main():
@@ -111,9 +95,8 @@ def main():
     parser.add_argument("version")
     parser.add_argument("--executable", type=Path, required=True)
     parser.add_argument("--runtime", type=Path, required=True, help="ONNX Runtime wheel or library")
-    parser.add_argument("--models", type=Path, default=ROOT / "models", help="Model directory or ZIP")
     parser.add_argument("--dist", type=Path, default=ROOT / "dist")
-    parser.add_argument("--smoke", action="store_true", help="Run packaged inference on this host")
+    parser.add_argument("--smoke", action="store_true", help="Check packaged executable and ONNX Runtime on this host")
     args = parser.parse_args()
     if not re.fullmatch(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?", args.version):
         parser.error("Expected a version such as 0.1.0 or 0.1.0-rc1")
@@ -134,10 +117,9 @@ def main():
         shutil.copyfile(packaging / "README.txt", stage / "README.txt")
         if windows:
             shutil.copyfile(packaging / "portable.flag", stage / "portable.flag")
-        copy_models(args.models, models)
         copy_runtime(args.runtime, models, args.platform)
         if args.smoke:
-            smoke_test(executable, work)
+            smoke_test(executable, models / RUNTIMES[args.platform][0], work)
         archive = Path(shutil.make_archive(
             str(args.dist.resolve() / package), "zip" if windows else "gztar", work, package
         ))

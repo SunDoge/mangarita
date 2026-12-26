@@ -98,6 +98,12 @@ pub fn default_ort_library() -> Option<PathBuf> {
     if std::env::var_os("ORT_DYLIB_PATH").is_some() {
         return None;
     }
+    if let Some(contents) = executable_dir().as_deref().and_then(app_contents) {
+        let library = contents.join("Frameworks").join(ort_library_filename());
+        if library.is_file() {
+            return Some(library);
+        }
+    }
     let path = resolve_asset(Path::new("models").join(ort_library_filename()));
     path.is_file().then_some(path)
 }
@@ -112,12 +118,26 @@ pub const fn ort_library_filename() -> &'static str {
     }
 }
 
+fn app_contents(executable: &Path) -> Option<&Path> {
+    let contents = executable.parent()?;
+    (executable.ends_with("Contents/MacOS") && contents.join("Info.plist").is_file())
+        .then_some(contents)
+}
+
 fn resolve_asset_from(path: &Path, working: Option<&Path>, executable: Option<&Path>) -> PathBuf {
     if path.is_absolute() {
         return path.to_owned();
     }
     if let Some(root) = executable.filter(|root| is_portable_root(root)) {
         return root.join(path);
+    }
+    if path.starts_with("models")
+        && let Some(contents) = executable.and_then(app_contents)
+    {
+        let resource = contents.join("Resources").join(path);
+        if resource.is_file() {
+            return resource;
+        }
     }
     let working = working.map(|directory| directory.join(path));
     if let Some(found) = working.as_ref().filter(|candidate| candidate.exists()) {
@@ -301,6 +321,27 @@ mod tests {
         );
         std::fs::write(&stale, []).unwrap();
         assert_eq!(prefer_installed_file(stale.clone(), bundled), stale);
+    }
+
+    #[test]
+    fn app_bundle_prefers_its_models_and_keeps_absolute_overrides() {
+        let root = tempfile::tempdir().unwrap();
+        let contents = root.path().join("Mangarita.app/Contents");
+        let executable = contents.join("MacOS");
+        let model = Path::new("models/text.onnx");
+        let bundled = contents.join("Resources").join(model);
+        let custom = root.path().join(model);
+        std::fs::create_dir_all(&executable).unwrap();
+        for path in [&custom, &bundled] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"model").unwrap();
+        }
+        assert!(app_contents(&executable).is_none());
+        std::fs::write(contents.join("Info.plist"), b"plist").unwrap();
+        assert_eq!(app_contents(&executable), Some(contents.as_path()));
+        let resolve = |path: &Path| resolve_asset_from(path, Some(root.path()), Some(&executable));
+        assert_eq!(resolve(model), bundled);
+        assert_eq!(resolve(&custom), custom);
     }
 
     #[test]

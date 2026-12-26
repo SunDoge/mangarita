@@ -7,3 +7,5 @@
 .env.*
 /.cargo-target
 credentials.json
+
+/.anvix/

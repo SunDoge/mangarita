@@ -5,15 +5,21 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      mode:
+        description: "package 只构建，release 发布当前版本，retry 重试草稿，release-pr 更新版本 PR"
+        type: choice
+        required: true
+        default: package
+        options: [package, release, retry, release-pr]
       tag:
-        description: Existing draft release tag to rebuild, for example v0.1.0
+        description: "仅 retry 需要，填写已有草稿的标签，例如 v0.1.0"
         type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: mangarita-release
+  group: mangarita-release-${{ inputs.mode == 'package' && github.run_id || 'publish' }}
   cancel-in-progress: false
 
 jobs:
@@ -25,127 +31,146 @@ jobs:
       contents: write
       pull-requests: write
     outputs:
-      tag: ${{ steps.tag.outputs.tag }}
+      tag: ${{ steps.select.outputs.tag }}
+      commit: ${{ steps.select.outputs.commit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Validate request
+        env:
+          MODE: ${{ inputs.mode }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [[ "$MODE" == retry ]]; then
+            [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::Invalid draft tag"; exit 1; }
+          elif [[ -n "$TAG" ]]; then
+            echo "::error::Only retry accepts a tag"
+            exit 1
+          fi
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2
-        if: inputs.tag == ''
+        if: inputs.mode != 'package' && inputs.mode != 'retry'
         with:
           toolchain: stable
-      - name: Create draft release for the merged release PR
+          cache: false
+      - name: Allow an explicit manual release without merging a version PR
+        if: inputs.mode == 'release'
+        run: |
+          sed 's/^release_always = false$/release_always = true/' release-plz.toml > "$RUNNER_TEMP/manual.toml"
+          grep -Fx 'release_always = true' "$RUNNER_TEMP/manual.toml"
+      - name: Create release draft
         id: release
-        if: inputs.tag == ''
+        if: github.event_name == 'push' || inputs.mode == 'release'
         uses: release-plz/action@66b324fd6c72d05d2a08568492ecdd62bfb8a62b # v0.5
         with:
           command: release
           version: 0.4.0
+          config: ${{ inputs.mode == 'release' && format('{0}/manual.toml', runner.temp) || 'release-plz.toml' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Select the draft release tag
-        id: tag
-        if: inputs.tag != '' || steps.release.outputs.releases_created == 'true'
+      - name: Pin build to the draft tag or the manual test commit
+        id: select
+        if: inputs.mode != 'release-pr'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MODE: ${{ inputs.mode }}
           RETRY_TAG: ${{ inputs.tag }}
           RELEASES: ${{ steps.release.outputs.releases }}
         run: |
+          if [[ "$MODE" == package ]]; then
+            echo "commit=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           tag="$RETRY_TAG"
           if [[ -z "$tag" ]]; then
-            tag=$(jq -er '.[] | select(.package_name == "mangarita") | .tag' <<< "$RELEASES")
+            tag=$(jq -r '.[]? | select(.package_name == "mangarita") | .tag' <<< "$RELEASES")
+          fi
+          if [[ -z "$tag" ]]; then
+            [[ "$MODE" != release ]] || { echo "::error::No new version. Bump the version or retry an existing draft."; exit 1; }
+            exit 0
           fi
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
           gh release view "$tag" --json isDraft --jq '.isDraft' | grep -Fx true
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)
+          git merge-base --is-ancestor "$commit" "$GITHUB_SHA"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
       - name: Open or update the release PR
-        if: inputs.tag == '' && steps.tag.outputs.tag == ''
+        if: inputs.mode == 'release-pr' || (github.event_name == 'push' && steps.select.outputs.tag == '')
         uses: release-plz/action@66b324fd6c72d05d2a08568492ecdd62bfb8a62b # v0.5
         with:
           command: release-pr
           version: 0.4.0
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN || secrets.GITHUB_TOKEN }}
 
   build:
     needs: prepare
-    if: needs.prepare.outputs.tag != ''
-    name: Build and test ${{ matrix.platform }} x64
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    if: needs.prepare.outputs.commit != ''
+    name: Package ${{ matrix.platform }} on Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
-          - platform: linux
-            runner: ubuntu-24.04
+          - platform: linux-x64
             target: x86_64-unknown-linux-gnu
-            executable: mangarita
-            runtime_url: https://files.pythonhosted.org/packages/1d/46/e6f356c9539d2eed44126de3421a81e217da2ad91b22dc11b379cb1e384f/onnxruntime-1.32.0-cp311-cp311-manylinux_2_28_x86_64.whl
-            runtime_sha256: 5a34fc4dfeb5a7b4a74c95dcba1e773d722abda720b474edf1b0c419dc6d163d
-          - platform: windows
-            runner: windows-2025
-            target: x86_64-pc-windows-msvc
-            executable: mangarita.exe
-            runtime_url: https://files.pythonhosted.org/packages/07/ff/c797464da311c580ec477077a5c65d7841599a46c35392b5978c0a5ae9a4/onnxruntime-1.32.0-cp311-cp311-win_amd64.whl
-            runtime_sha256: d7e0c45cc5f456ad7805e6dd256a7662736cda9c2fd17becae194eb3c2f6df72
+          - platform: windows-x64-portable
+            target: x86_64-pc-windows-gnu
+          - platform: macos-arm64
+            target: aarch64-apple-darwin
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: refs/tags/${{ needs.prepare.outputs.tag }}
+          ref: ${{ needs.prepare.outputs.commit }}
           persist-credentials: false
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2
         with:
           toolchain: stable
           target: ${{ matrix.target }}
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
-        with:
-          python-version: '3.12'
-      - name: Install Linux desktop headers
-        if: matrix.platform == 'linux'
+          cache-key: release-${{ matrix.target }}
+          build-warnings: warn
+      - name: Check version
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "mangarita") | .version')
+          [[ -z "$TAG" || "v$version" == "$TAG" ]]
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Install cross tools
+        if: matrix.platform != 'linux-x64'
+        run: scripts/ci-cross-tools.sh "$RUNNER_TEMP/tools" "${{ matrix.target }}"
+      - name: Cross-compile and package with Anvix
+        if: matrix.platform != 'linux-x64'
+        run: |
+          anvix package --zig --target "${{ matrix.target }}" :release
+          python3 scripts/check-cross-package.py "dist/Mangarita-$VERSION-${{ matrix.platform }}.zip"
+      - name: Build and smoke test Linux package
+        if: matrix.platform == 'linux-x64'
         run: |
           sudo apt-get update
           sudo apt-get install -y pkg-config libpango1.0-dev libfontconfig1-dev libxkbcommon-dev
-      - name: Download and verify inference assets
-        shell: bash
-        env:
-          RUNTIME_URL: ${{ matrix.runtime_url }}
-          RUNTIME_SHA256: ${{ matrix.runtime_sha256 }}
-          MODELS_URL: ${{ vars.MANGARITA_MODELS_URL }}
-          MODELS_SHA256: ${{ vars.MANGARITA_MODELS_SHA256 }}
-        run: |
-          if [[ "$MODELS_URL" != https://* || ! "$MODELS_SHA256" =~ ^[a-fA-F0-9]{64}$ ]]; then
-            echo "::error::Set MANGARITA_MODELS_URL and MANGARITA_MODELS_SHA256 to the distributable model ZIP."
-            exit 1
-          fi
-          mkdir release-inputs
-          cd release-inputs
-          curl --fail --silent --show-error --location --retry 3 --proto '=https' --proto-redir '=https' "$RUNTIME_URL" -o onnxruntime.whl
-          curl --fail --silent --show-error --location --retry 3 --proto '=https' --proto-redir '=https' "$MODELS_URL" -o models.zip
-          printf '%s  %s\n' "$RUNTIME_SHA256" onnxruntime.whl "$MODELS_SHA256" models.zip | sha256sum --check
-      - name: Build, package and run bundled models
-        shell: bash
-        env:
-          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
-          TARGET: ${{ matrix.target }}
-          PLATFORM: ${{ matrix.platform }}
-          EXECUTABLE: ${{ matrix.executable }}
-        run: |
-          version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "mangarita") | .version')
-          [[ "v$version" == "$RELEASE_TAG" ]]
-          cargo build --locked --release -p mangarita --target "$TARGET"
-          python scripts/package-release.py "$PLATFORM" "$version" --smoke \
-            --executable "target/$TARGET/release/$EXECUTABLE" \
-            --runtime release-inputs/onnxruntime.whl --models release-inputs/models.zip
+          curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' \
+            https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-linux-x64-1.32.0.tgz -o ort.tgz
+          echo "bb169b7e374731730d2ae406fb39de7be4b315f413a9132efe896261c31bb503  ort.tgz" | sha256sum --check
+          mkdir ort
+          tar -xzf ort.tgz --strip-components=1 -C ort
+          cp ort/lib/libonnxruntime.so.1.32.0 ort/libonnxruntime.so
+          cargo build --locked --release -p mangarita --target x86_64-unknown-linux-gnu
+          python3 scripts/package-release.py linux "$VERSION" --smoke \
+            --executable target/x86_64-unknown-linux-gnu/release/mangarita --runtime ort/libonnxruntime.so
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: mangarita-${{ matrix.platform }}-x64
+          name: mangarita-${{ matrix.platform }}
           path: dist/*
           if-no-files-found: error
+          compression-level: 0
 
   publish:
     needs: [prepare, build]
+    if: needs.prepare.outputs.tag != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -153,20 +178,24 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          pattern: mangarita-*-x64
+          pattern: mangarita-*
           path: assets
           merge-multiple: true
-      - name: Upload both platforms and publish the release
+      - name: Verify and publish all three packages
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
         run: |
           cd assets
-          version=$(printf '%s' "$RELEASE_TAG" | cut -c 2-)
-          windows="Mangarita-$version-windows-x64-portable.zip"
-          linux="Mangarita-$version-linux-x64.tar.gz"
-          sha256sum --check "$windows.sha256" "$linux.sha256"
-          gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft' | grep -Fx true
-          gh release upload "$RELEASE_TAG" "$windows" "$windows.sha256" "$linux" "$linux.sha256" --clobber
-          gh release edit "$RELEASE_TAG" --draft=false
+          files=()
+          for suffix in linux-x64.tar.gz windows-x64-portable.zip macos-arm64.zip; do
+            file="Mangarita-${TAG#v}-$suffix"
+            [[ "$(sha256sum "$file")" == "$(cat "$file.sha256")" ]]
+            files+=("$file" "$file.sha256")
+          done
+          [[ "$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)" == "$COMMIT" ]]
+          gh release view "$TAG" --json isDraft --jq '.isDraft' | grep -Fx true
+          gh release upload "$TAG" "${files[@]}" --clobber
+          gh release edit "$TAG" --draft=false
