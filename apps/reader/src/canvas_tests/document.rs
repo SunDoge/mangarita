@@ -14,7 +14,11 @@ fn missing_model_opens_setup_and_keeps_the_loaded_page() {
     app.open(image.clone());
     drain_foreground(&mut app);
     assert!(app.router.show(Screen::Settings));
-    assert_eq!(app.current().unwrap().path, image);
+    // Windows can supply an 8.3 alias for the temporary directory.
+    assert_eq!(
+        app.current().unwrap().path.canonicalize().unwrap(),
+        image.canonicalize().unwrap()
+    );
     assert!(app.canvas.original.is_some());
     assert!(
         app.models
