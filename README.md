@@ -2,6 +2,9 @@
 
 基于 [Plico](https://github.com/SunDoge/plico) 的桌面漫画翻译工具。打开漫画后自动识别文字，逐框校对后即可翻译整页，译文支持横排和竖排。
 
+<img width="2752" height="1853" alt="image" src="https://github.com/user-attachments/assets/68afd73f-00d0-42b9-90da-b2e98692e54f" />
+
+
 ## 快速开始
 
 发行包包含 ONNX Runtime，模型和词表单独下载。解压后按 [Windows](packaging/windows/README.txt)、[macOS](packaging/macos/README.txt) 或 [Linux](packaging/linux/README.txt) 的说明启动。
