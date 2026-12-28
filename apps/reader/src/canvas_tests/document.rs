@@ -24,6 +24,18 @@ fn missing_model_opens_setup_and_keeps_the_loaded_page() {
             .contains("找不到检测模型文件")
     );
     assert_eq!(app.models.form.detector, model.to_string_lossy());
+    let mut ui = TreeTester::with_viewport(app, Size::new(1120., 720.));
+    ui.click_button("首页");
+    ui.click_button("错误记录 (1)");
+    assert!(
+        ui.find(&format!("找不到检测模型文件：{}", model.display()))
+            .is_some()
+    );
+    ui.click_button("清空记录");
+    ui.click_button("关闭");
+    ui.click_button("设置");
+    assert!(ui.find("错误记录").is_some());
+    assert!(ui.view().models.error.is_some());
 }
 
 #[test]

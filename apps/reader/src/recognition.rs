@@ -104,6 +104,7 @@ impl Workspace {
             match self.providers.api() {
                 Ok(api) => Some(api),
                 Err(error) => {
+                    self.record_error("翻译服务商", &error);
                     self.message = error.clone();
                     if let Some(index) = self.providers.saved.index() {
                         self.open_provider_settings();

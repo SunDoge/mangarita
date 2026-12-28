@@ -91,13 +91,17 @@ impl Workspace {
     #[component]
     pub(super) fn model_dialog(&mut self, ui: &mut Ui<'_>) {
         use model_catalog::Action;
-        let Some(action) = model_catalog::dialog(ui, self.models.downloads.as_ref()) else {
+        let Some(action) =
+            model_catalog::dialog(ui, self.models.downloads.as_ref(), self.errors.feedback)
+        else {
             return;
         };
         let Some(downloads) = &mut self.models.downloads else {
             return;
         };
+        self.errors.feedback = "";
         match action {
+            Action::Copy(details) => self.errors.copy(details),
             Action::Refresh => downloads.refresh(),
             Action::Select(index) => downloads.toggle(index),
             Action::Download => downloads.download(),
@@ -166,7 +170,10 @@ impl Workspace {
                 .show(Some(providers::Dialog::Choose { editing })),
             Action::Configure(template) => self.providers.select_template(template),
             Action::Cancel => self.providers.show(None),
-            Action::Fetch => self.providers.fetch_models(),
+            Action::Fetch => {
+                self.providers.fetch_models();
+                self.log_catalog_error();
+            }
             Action::Save if self.paths.is_none() => return,
             Action::Save => self.save_provider(),
             Action::Delete(index) => self.remove_provider(index),
@@ -186,7 +193,7 @@ impl Workspace {
     }
 
     #[component]
-    pub(super) fn status_bar(&self, ui: &mut Ui<'_>) {
+    pub(super) fn status_bar(&mut self, ui: &mut Ui<'_>) {
         chrome::StatusBar {
             message: &self.message,
             error: self
@@ -197,7 +204,7 @@ impl Workspace {
             busy: self.foreground.busy(),
             usage: &self.usage,
         }
-        .show(ui);
+        .show(ui, &mut self.errors);
     }
 
     #[component]
@@ -236,7 +243,8 @@ pub(super) fn tool_button(
     glyph: &'static plico::SvgAsset,
     disabled: bool,
 ) -> bool {
-    nova::icon_button(name).tooltip(name).disabled(disabled).show_children(ui, |ui| {
+    let trigger = nova::icon_button(name).disabled(disabled);
+    plico_sakuga::speech_tooltip(ui, trigger, name, nova::CONTROL, |ui| {
         icon(glyph).size(nova::ICON_SIZE, nova::ICON_SIZE).show(ui);
-    }).response.clicked()
+    })
 }

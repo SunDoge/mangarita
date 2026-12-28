@@ -142,7 +142,7 @@ impl HomePage<'_> {
 fn open_actions(ui: &mut Ui<'_>, busy: bool) -> Option<Action> {
     let mut action = None;
     row().gap(8.).wrap(true).show(ui, |ui| {
-        if nova::button("打开图片或工程").icon(&icons::PLUS).primary().disabled(busy).show(ui).clicked() {
+        if plico_sakuga::impact_button(ui, "打开图片或工程", &icons::PLUS, 148., busy) {
             action = Some(Action::File);
         }
         if nova::button("打开文件夹").icon(&icons::FOLDER).disabled(busy).show(ui).clicked() {

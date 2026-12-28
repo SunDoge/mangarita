@@ -110,3 +110,30 @@ fn detection_is_lazy_and_failed_replacement_keeps_the_saved_pair() {
     assert_eq!(std::fs::read(config).unwrap(), original);
     assert!(app.models.ready(&app.model));
 }
+
+#[test]
+fn catalog_failure_offers_copy_for_both_repositories() {
+    use plico_renderer::{FrameSource, platform::EffectPayload};
+    let root = tempfile::tempdir().unwrap();
+    // A regular file in place of the data directory fails before any network access.
+    let data = root.path().join("data");
+    std::fs::write(&data, b"occupied").unwrap();
+    let mut app = Workspace::isolated_preview();
+    app.paths = Some(settings::AppPaths {
+        config: root.path().join("settings.json"),
+        data,
+        cache: root.path().join("cache"),
+    });
+    app.navigate(Screen::Settings);
+    app.browse_models();
+    drain_foreground(&mut app);
+    let mut ui = TreeTester::with_viewport(app, Size::new(1120., 720.));
+    assert!(ui.find("错误详情").is_some());
+    assert!(ui.find("填入路径").is_none());
+    ui.click_button("复制错误");
+    let request = ui.source.take_effect().unwrap();
+    assert!(
+        matches!(request.payload, EffectPayload::ClipboardWrite { text }
+        if text.contains("检测模型刷新失败") && text.contains("OCR 模型刷新失败"))
+    );
+}

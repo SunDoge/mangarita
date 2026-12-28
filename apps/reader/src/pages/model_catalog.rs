@@ -7,17 +7,23 @@ pub(super) enum Action {
     Select(usize),
     Download,
     Cancel,
+    Copy(String),
 }
 
 #[component]
 #[rustfmt::skip]
-pub(super) fn dialog(ui: &mut Ui<'_>, downloads: Option<&Downloads>) -> Option<Action> {
+pub(super) fn dialog(
+    ui: &mut Ui<'_>,
+    downloads: Option<&Downloads>,
+    feedback: &str,
+) -> Option<Action> {
     let title = "ModelScope 模型";
     let dialog = nova::dialog(title, downloads.is_some()).width(536.).padding(20.)
         .dismiss_on_backdrop(false).show(ui, |ui| {
             let picker = downloads?;
             let busy = picker.status.is_some();
             let mut action = None;
+            let failed = !busy && (picker.error.is_some() || !picker.catalog.warnings.is_empty());
             row().width_full().gap(8.).align(Align::Center).show(ui, |ui| {
                 TextRole::Title2.emphasized().text(title).aria_heading(2).grow(1.).show(ui);
                 if nova::button("刷新列表").ghost().icon(&icons::ROTATE_CCW).disabled(busy).show(ui).clicked() {
@@ -29,8 +35,9 @@ pub(super) fn dialog(ui: &mut Ui<'_>, downloads: Option<&Downloads>) -> Option<A
                     spinner(ui, 24.);
                 });
             } else {
-                let height = (ui.viewport_size()[1] - 296.).clamp(130., 360.);
-                if picker.catalog.models.len() > 3 {
+                let height =
+                    (ui.viewport_size()[1] - if failed { 380. } else { 296. }).clamp(130., 360.);
+                if picker.catalog.models.len() > 3 || (failed && !picker.catalog.models.is_empty()) {
                     scroll().height(height).width_full().show(ui, |ui| {
                         action = list(ui, picker).or(action.take());
                     });
@@ -38,14 +45,18 @@ pub(super) fn dialog(ui: &mut Ui<'_>, downloads: Option<&Downloads>) -> Option<A
                     action = Some(intent);
                 }
             }
-            if let Some(error) = &picker.error {
-                TextRole::Body.text(error).color(Color::Danger).ellipsis(true).show(ui);
-            } else if !picker.catalog.warnings.is_empty() && !busy {
-                if picker.catalog.models.is_empty() {
-                    TextRole::Body.text("无法获取列表，请检查网络及目录权限后重试。").color(Color::Danger).show(ui);
-                } else {
-                    TextRole::Body.text("部分列表无法刷新，已保留上次获取的记录。").color(Color::Muted).show(ui);
-                }
+            if failed {
+                let details = picker.error.clone().unwrap_or_else(|| picker.catalog.warnings.join("\n"));
+                row().width_full().gap(8.).align(Align::Center).show(ui, |ui| {
+                    TextRole::Headline.text("错误详情").color(Color::Danger).show(ui);
+                    TextRole::Caption.text(feedback).color(Color::Muted).grow(1.).show(ui);
+                    if nova::button("复制错误").ghost().show(ui).clicked() {
+                        action = Some(Action::Copy(details.clone()));
+                    }
+                });
+                scroll().width_full().height(100.).show(ui, |ui| {
+                    TextRole::Body.text(&details).wrap(true).selectable(true).show(ui);
+                });
             }
             if let Some(intent) = footer(ui, picker) {
                 action = Some(intent);
@@ -117,6 +128,12 @@ fn size(bytes: u64) -> String {
 #[component]
 #[rustfmt::skip]
 fn footer(ui: &mut Ui<'_>, picker: &Downloads) -> Option<Action> {
+    if let Some((done, total)) = picker.verified {
+        row().width_full().gap(12.).align(Align::Center).show(ui, |ui| {
+            plico_sakuga::storm_progress(ui, "模型文件校验进度", done, total);
+            fmt!("已校验 {done} / {total} 个文件").font_size(13.).color(Color::Muted).show(ui);
+        });
+    }
     let bytes = picker.selected.iter().map(Model::download_size).sum();
     let count = picker.selected.len();
     let label = match (count == Kind::ALL.len(), bytes == 0) {
@@ -132,6 +149,8 @@ fn footer(ui: &mut Ui<'_>, picker: &Downloads) -> Option<Action> {
                 spinner(ui, 16.);
             }
             status.clone()
+        } else if picker.catalog.models.is_empty() {
+            "暂无可用模型，请刷新列表".into()
         } else if count == 0 {
             "请选择模型".into()
         } else if bytes == 0 { "将使用已下载的文件".into() } else { format!("需下载 {}", size(bytes)) };
@@ -139,7 +158,9 @@ fn footer(ui: &mut Ui<'_>, picker: &Downloads) -> Option<Action> {
         if nova::button("取消").ghost().show(ui).clicked() {
             action = Some(Action::Cancel);
         }
-        if nova::button(label).primary().disabled(picker.status.is_some() || count == 0).show(ui).clicked() {
+        if !picker.catalog.models.is_empty()
+            && nova::button(label).primary().disabled(picker.status.is_some() || count == 0).show(ui).clicked()
+        {
             action = Some(Action::Download);
         }
     });

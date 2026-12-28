@@ -148,6 +148,7 @@ impl Workspace {
             .all(|(ticket, _)| self.project.accept(*ticket).is_some());
         if !valid {
             self.message = "翻译期间原文或区域发生了变化，已丢弃旧译文，请重试。".into();
+            self.errors.push("翻译", self.message.clone());
             return false;
         }
         if !entries.is_empty() {
@@ -157,6 +158,10 @@ impl Workspace {
             let region = self.project.accept(ticket).expect("validated revision");
             if value.trim().is_empty() {
                 region.translate = Status::Failed("服务未读出这个区域".into());
+                self.record_error(
+                    "翻译",
+                    &format!("区域 {}：服务未读出这个区域", ticket.region),
+                );
                 continue;
             }
             region.translation = value;

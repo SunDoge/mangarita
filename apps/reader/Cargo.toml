@@ -13,6 +13,7 @@ plico.workspace = true
 plico-platform.workspace = true
 plico-tree.workspace = true
 plico-ui.workspace = true
+plico-sakuga = { path = "../../crates/plico-sakuga" }
 plico-renderer.workspace = true
 plico-desktop.workspace = true
 image.workspace = true

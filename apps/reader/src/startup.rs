@@ -27,6 +27,8 @@ impl Workspace {
             router: Default::default(),
             foreground: Foreground::Idle,
             worker: Worker::new(),
+            errors: Default::default(),
+            toast: Default::default(),
             message: "就绪".into(),
         }
     }
@@ -73,6 +75,9 @@ impl Workspace {
             None => ProviderEditor::new(None, settings::environment_key()),
         };
         let mut app = Self::with_providers(model, library, providers);
+        if let Some(error) = &app.providers.error {
+            app.errors.push("翻译服务商", app.providers.redact(error));
+        }
         app.canvas.font_size = config.font_size;
         let (mut ocr_model, mut ocr_vocab) = (
             settings::resolve_asset(&config.ocr_model),
@@ -91,12 +96,17 @@ impl Workspace {
         if let Some(paths) = &paths {
             match settings::History::load(&paths.data.join("history.json")) {
                 Ok(history) => app.home.history = history,
-                Err(error) => app.home.history_error = Some(format!("无法读取最近记录：{error}")),
+                Err(error) => {
+                    let detail = format!("无法读取最近记录：{error}");
+                    app.record_error("最近记录", &detail);
+                    app.home.history_error = Some(detail);
+                }
             }
         }
         app.paths = paths;
         app.models.auto_load = true;
         if let Some(warning) = warning {
+            app.record_error("读取设置", &warning);
             app.message = warning;
         }
         app

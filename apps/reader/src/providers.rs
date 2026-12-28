@@ -96,6 +96,25 @@ impl Draft {
 }
 
 impl ProviderEditor {
+    pub fn redact(&self, detail: &str) -> String {
+        let mut text = detail.to_owned();
+        let mut mask = |key: &str| {
+            if !key.trim().is_empty() && text.contains(key.trim()) {
+                text = text.replace(key.trim(), "[REDACTED]");
+            }
+        };
+        if let Some(key) = &self.deepseek_key {
+            mask(key);
+        }
+        for entry in self.saved.entries() {
+            mask(&entry.api_key);
+        }
+        if let Some(Dialog::Form(draft)) = &self.dialog {
+            draft.key.with_value(mask);
+        }
+        text
+    }
+
     pub fn new(saved: Option<Providers>, deepseek_key: Option<Zeroizing<String>>) -> Self {
         // A deliberately emptied provider list stays empty after a restart.
         let saved = saved.unwrap_or_else(|| {
@@ -261,6 +280,15 @@ impl Workspace {
         self.router.go(super::Screen::Settings);
     }
 
+    pub(super) fn log_catalog_error(&mut self) {
+        if let Some(Dialog::Form(draft)) = &self.providers.dialog
+            && let Some(error) = &draft.catalog.error
+        {
+            self.errors
+                .push("服务商模型列表", self.providers.redact(error));
+        }
+    }
+
     // Only publish a new selection after the atomic write succeeds.
     fn update_providers(
         &mut self,
@@ -272,6 +300,7 @@ impl Workspace {
         let Some(paths) = &self.paths else { return };
         let mut next = self.providers.saved.clone();
         if let Err(error) = edit(&mut next) {
+            self.record_error("翻译服务商", &error.to_string());
             self.providers.error = Some(error.to_string());
             return;
         }
@@ -314,6 +343,7 @@ impl Workspace {
         self.message = match self.providers.saved.active() {
             None => self.providers.selection_hint().into(),
             Some(_) if self.router.show(super::Screen::Settings) => {
+                self.toast.notify("翻译服务已保存");
                 let enabled = self.providers.saved.enabled().count();
                 format!("翻译服务已保存，已启用 {enabled} / {count} 个服务商。")
             }

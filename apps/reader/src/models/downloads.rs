@@ -12,7 +12,7 @@ enum Request {
 
 enum Response {
     Catalog(Catalog),
-    Progress(String),
+    Progress(String, usize, usize),
     Downloaded(Vec<Model>),
     Failed(String),
 }
@@ -21,6 +21,7 @@ pub(crate) struct Downloads {
     pub catalog: Catalog,
     pub selected: Vec<Model>,
     pub status: Option<String>,
+    pub verified: Option<(usize, usize)>,
     pub error: Option<String>,
     worker: background::Worker<Request, Response>,
 }
@@ -35,9 +36,10 @@ impl Downloads {
                 let result = match request {
                     Request::Refresh => Catalog::refresh(&root, &current).map(Response::Catalog),
                     Request::Download(models) => {
-                        let progress =
-                            |message: &str| context.emit(Response::Progress(message.into()));
-                        model_catalog::download(&root, &models, &current, &progress)
+                        let progress = |message: &str, done, total| {
+                            context.emit(Response::Progress(message.into(), done, total))
+                        };
+                        model_catalog::download_with_progress(&root, &models, &current, &progress)
                             .map(|()| Response::Downloaded(models))
                     }
                 };
@@ -51,6 +53,7 @@ impl Downloads {
             catalog: Catalog::default(),
             selected: Vec::new(),
             status: None,
+            verified: None,
             error: None,
             worker,
         };
@@ -141,6 +144,7 @@ impl ModelForm {
 impl Workspace {
     pub(crate) fn browse_models(&mut self) {
         if let Some(paths) = &self.paths {
+            self.errors.feedback = "";
             self.models.downloads = Some(Downloads::new(&paths.data, self.models.wake.as_ref()));
         }
     }
@@ -154,13 +158,26 @@ impl Workspace {
         for response in responses {
             changed = true;
             match response {
-                Response::Catalog(catalog) => picker.update(catalog, &self.models.form),
-                Response::Progress(status) => picker.status = Some(status),
+                Response::Catalog(mut catalog) => {
+                    for warning in &mut catalog.warnings {
+                        *warning = self.providers.redact(warning);
+                        self.errors.push("ModelScope", warning.clone());
+                    }
+                    picker.update(catalog, &self.models.form);
+                }
+                Response::Progress(status, done, total) => {
+                    picker.verified = Some((done, total));
+                    picker.status = Some(status);
+                }
                 Response::Failed(error) => {
+                    let error = self.providers.redact(&error);
+                    self.errors.push("ModelScope", error.clone());
+                    picker.verified = None;
                     picker.error = Some(error);
                     picker.status = None;
                 }
                 Response::Downloaded(models) => {
+                    self.toast.notify("所选文件已校验");
                     self.models.form.apply(&models);
                     self.models.downloads = None;
                     self.models.error = None;

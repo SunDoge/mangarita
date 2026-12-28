@@ -28,21 +28,15 @@ pub(super) fn navigation(ui: &mut Ui<'_>, current: Screen, can_back: bool) -> Op
             svg(&MARK).size(28., 28.).show(ui);
             TextRole::Title2.emphasized().text("Mangarita").show(ui);
             box_().width(16.).show(ui);
-            for (route, glyph) in [
+            let routes = [
                 (Screen::Home, &icons::HOUSE),
                 (Screen::Reader, &icons::BOOK_OPEN),
                 (Screen::Settings, &icons::SLIDERS_HORIZONTAL),
-            ] {
-                let active = current == route;
-                let tab = nova::button(route.label()).icon(glyph).key(route.id()).ghost().selected(active);
-                let tab = if active {
-                    tab.text_color(Color::Accent).background(Color::Selection).hover_background(Color::Selection)
-                } else {
-                    tab
-                };
-                if tab.show(ui).clicked() {
-                    action = Some(Navigation::Go(route));
-                }
+            ];
+            let items = routes.map(|(route, glyph)| (route.label(), glyph));
+            let selected = routes.iter().position(|&(route, _)| route == current).unwrap_or_default();
+            if let Some(index) = plico_sakuga::streak_tabs(ui, &items, selected) {
+                action = Some(Navigation::Go(routes[index].0));
             }
             spacer().show(ui);
             if can_back
@@ -64,7 +58,7 @@ pub(super) struct StatusBar<'a> {
 impl StatusBar<'_> {
     #[component]
     #[rustfmt::skip]
-    pub fn show(&self, ui: &mut Ui<'_>) {
+    pub fn show(&self, ui: &mut Ui<'_>, errors: &mut errors::ErrorLog) {
         let error = self.error;
         let color = if error.is_some() {
             Color::Danger
@@ -81,6 +75,7 @@ impl StatusBar<'_> {
                     fmt!("{requests} 请求 · {input} / {output} token · ${cost:.6}{extra}").font_size(12.)
                         .color(Color::Muted).show(ui);
                 }
+                errors.button(ui);
             });
     }
 }

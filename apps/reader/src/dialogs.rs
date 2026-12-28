@@ -108,7 +108,10 @@ impl Workspace {
             other => {
                 self.document.cancel_io();
                 self.message = match other {
-                    Err(error) => format!("{}失败：{error}", picker.title()),
+                    Err(error) => {
+                        self.record_error(picker.title(), &error.to_string());
+                        format!("{}失败：{error}", picker.title())
+                    }
                     _ => format!("已取消{}", picker.title()),
                 };
                 return;

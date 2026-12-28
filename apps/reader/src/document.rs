@@ -150,6 +150,7 @@ impl Workspace {
                 self.document.pending_open = None;
                 self.message = "已保存先前版本；保存期间产生的新更改仍待保存。".into();
             } else {
+                self.toast.notify("工程已保存");
                 self.message = format!("工程已保存：{}", path.display());
             }
         }
@@ -163,6 +164,7 @@ impl Workspace {
     ) {
         if self.document.opening_revision != Some(self.document.revision) {
             self.message = "打开期间产生了新更改，已保留当前工程。".into();
+            self.errors.push("打开漫画", self.message.clone());
             self.document.error = Some(self.message.clone());
             return;
         }

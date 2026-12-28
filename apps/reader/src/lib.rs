@@ -3,6 +3,7 @@ mod canvas;
 mod dialogs;
 mod document;
 mod editor;
+mod errors;
 mod icons;
 mod models;
 mod pages;
@@ -66,6 +67,8 @@ pub struct Workspace {
     foreground: Foreground,
     worker: Worker,
     message: String,
+    errors: errors::ErrorLog,
+    toast: plico_sakuga::StreakToast,
 }
 
 impl Workspace {
@@ -127,16 +130,18 @@ impl TreeView for Workspace {
                 Screen::Reader => self.reader(ui, width, body_height),
             }
             self.status_bar(ui);
+            self.toast.show(ui);
             self.model_dialog(ui);
             self.provider_dialog(ui);
             self.confirm_open_dialog(ui);
+            self.errors.dialog(ui);
             self.foreground.show_picker(ui);
         });
     }
 
     fn on_unhandled_key(&mut self, event: &plico::KeyEvent, _now: std::time::Duration) -> bool {
         use plico::{Modifiers, Shortcut};
-        if self.providers.dialog.is_some() || self.models.downloads.is_some() {
+        if self.errors.open || self.providers.dialog.is_some() || self.models.downloads.is_some() {
             return false;
         }
         if Shortcut::primary("o").shift().matches(event) {
@@ -163,6 +168,14 @@ impl TreeView for Workspace {
             return false;
         }
         true
+    }
+
+    fn take_effect(&mut self) -> Option<plico_renderer::platform::EffectRequest> {
+        self.errors.effects.pop()
+    }
+
+    fn complete_effect(&mut self, completion: plico_renderer::platform::EffectCompletion) {
+        self.errors.complete(completion);
     }
 
     fn poll_updates(&mut self) -> bool {

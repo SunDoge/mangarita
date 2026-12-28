@@ -242,7 +242,19 @@ pub fn download(
     current: &dyn Fn() -> bool,
     progress: &dyn Fn(&str),
 ) -> Result<(), String> {
+    download_with_progress(root, models, current, &|message, _, _| progress(message))
+}
+
+/// Report the number of verified files and total files before each installation.
+pub fn download_with_progress(
+    root: &Path,
+    models: &[Model],
+    current: &dyn Fn() -> bool,
+    progress: &dyn Fn(&str, usize, usize),
+) -> Result<(), String> {
     registry::run(current, async {
+        let total = models.iter().flat_map(Model::assets).count();
+        let mut completed = 0;
         for model in models {
             for asset in model.assets() {
                 let label = if asset.id == model.file.id {
@@ -251,10 +263,11 @@ pub fn download(
                     "OCR 词表"
                 };
                 let action = if asset.cached { "校验" } else { "下载" };
-                progress(&format!("正在{action} {label}…"));
+                progress(&format!("正在{action} {label}…"), completed, total);
                 registry::install(root, model.kind, asset)
                     .await
                     .map_err(|error| format!("{label} {action}失败：{error}"))?;
+                completed += 1;
             }
         }
         Ok(())

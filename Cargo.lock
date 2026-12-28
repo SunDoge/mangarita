@@ -237,7 +237,7 @@ checksum = "d3fb67a6e08acf24fdeccbac2cb6ac4305825bd1f117462e0e6f2f193345ad56"
 [[package]]
 name = "artim-core"
 version = "0.1.6"
-source = "git+https://github.com/SunDoge/artim.git?rev=2226c24cc6761b38584f6dc25c9ba63ad03ae5b7#2226c24cc6761b38584f6dc25c9ba63ad03ae5b7"
+source = "git+https://github.com/SunDoge/artim.git?rev=07e07d42423fa68c152d9a0d1cb764b48382e3a1#07e07d42423fa68c152d9a0d1cb764b48382e3a1"
 dependencies = [
  "blake3",
  "hex",
@@ -254,7 +254,7 @@ dependencies = [
 [[package]]
 name = "artim-modelscope"
 version = "0.1.6"
-source = "git+https://github.com/SunDoge/artim.git?rev=2226c24cc6761b38584f6dc25c9ba63ad03ae5b7#2226c24cc6761b38584f6dc25c9ba63ad03ae5b7"
+source = "git+https://github.com/SunDoge/artim.git?rev=07e07d42423fa68c152d9a0d1cb764b48382e3a1#07e07d42423fa68c152d9a0d1cb764b48382e3a1"
 dependencies = [
  "artim-core",
  "artim-sync",
@@ -272,7 +272,7 @@ dependencies = [
 [[package]]
 name = "artim-sync"
 version = "0.1.6"
-source = "git+https://github.com/SunDoge/artim.git?rev=2226c24cc6761b38584f6dc25c9ba63ad03ae5b7#2226c24cc6761b38584f6dc25c9ba63ad03ae5b7"
+source = "git+https://github.com/SunDoge/artim.git?rev=07e07d42423fa68c152d9a0d1cb764b48382e3a1#07e07d42423fa68c152d9a0d1cb764b48382e3a1"
 dependencies = [
  "artim-core",
  "async-trait",
@@ -2332,6 +2332,7 @@ dependencies = [
  "plico-desktop",
  "plico-platform",
  "plico-renderer",
+ "plico-sakuga",
  "plico-tree",
  "plico-ui",
  "serde",
@@ -3324,6 +3325,14 @@ dependencies = [
  "unicode-segmentation",
  "usvg",
  "web-time",
+]
+
+[[package]]
+name = "plico-sakuga"
+version = "0.1.0"
+dependencies = [
+ "plico",
+ "plico-tree",
 ]
 
 [[package]]

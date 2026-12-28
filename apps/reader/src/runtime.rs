@@ -8,7 +8,7 @@ use super::*;
 pub(super) enum Foreground {
     #[default]
     Idle,
-    Working,
+    Working(&'static str),
     LoadingModels,
     SavingProviders,
     Picking {
@@ -23,7 +23,7 @@ impl Foreground {
     }
 
     pub fn can_cancel(&self) -> bool {
-        matches!(self, Self::Working | Self::LoadingModels)
+        matches!(self, Self::Working(_) | Self::LoadingModels)
     }
 }
 
@@ -36,34 +36,30 @@ impl Workspace {
             return;
         }
         self.canvas.pending_fill = false;
-        self.foreground = match &job {
-            Job::LoadDetector(_) | Job::LoadModels { .. } => {
-                self.models.error = None;
-                // Attempt a given configuration only once, even if the native load fails.
-                self.models.auto_load = false;
-                Foreground::LoadingModels
-            }
-            Job::SaveProviders { .. } => Foreground::SavingProviders,
-            _ => Foreground::Working,
-        };
-        self.message = match &job {
-            Job::Open(_) => "正在打开漫画…",
-            Job::Load(_) => "正在读取页面…",
-            Job::SaveProviders { .. } => "正在保存翻译服务商…",
-            Job::Save(_, _) => "正在保存工程…",
-            Job::Export(..) => "正在导出 PNG…",
-            Job::LoadDetector(_) => "正在加载检测模型…",
-            Job::LoadModels { .. } => "正在加载本地模型…",
-            Job::Detect { .. } => "正在检测本页文字区域…",
-            Job::Preview(..) => "正在排版译文…",
+        let (foreground, message) = match &job {
+            Job::LoadDetector(_) => (Foreground::LoadingModels, "正在加载检测模型…"),
+            Job::LoadModels { .. } => (Foreground::LoadingModels, "正在加载本地模型…"),
+            Job::SaveProviders { .. } => (Foreground::SavingProviders, "正在保存翻译服务商…"),
+            Job::Open(_) => (Foreground::Working("打开漫画"), "正在打开漫画…"),
+            Job::Load(_) => (Foreground::Working("读取页面"), "正在读取页面…"),
+            Job::Save(..) => (Foreground::Working("保存工程"), "正在保存工程…"),
+            Job::Export(..) => (Foreground::Working("导出 PNG"), "正在导出 PNG…"),
+            Job::Detect { .. } => (Foreground::Working("文字检测"), "正在检测本页文字区域…"),
+            Job::Preview(..) => (Foreground::Working("译文回填"), "正在排版译文…"),
             Job::Remote {
-                mode: Workflow::TextToTranslation,
+                mode: Workflow::OcrOnly,
                 ..
-            } => "正在翻译本页…",
-            Job::Remote { .. } => "正在识别文字…",
-            _ => "正在处理…",
+            } => (Foreground::Working("文字识别"), "正在识别文字…"),
+            Job::Remote { .. } => (Foreground::Working("翻译"), "正在翻译本页…"),
+            Job::SaveHistory { .. } => (Foreground::Working("最近记录"), "正在保存最近记录…"),
+        };
+        if matches!(foreground, Foreground::LoadingModels) {
+            self.models.error = None;
+            // Attempt a given configuration only once, even if the native load fails.
+            self.models.auto_load = false;
         }
-        .into();
+        self.foreground = foreground;
+        self.message = message.into();
         self.worker.send(job);
     }
 
@@ -78,9 +74,12 @@ impl Workspace {
     }
 
     pub fn poll(&mut self) -> bool {
-        let mut changed = self.canvas_events();
+        let mut changed = self.canvas_events() | std::mem::take(&mut self.errors.changed);
         changed |= self.canvas.scale_changed();
-        changed |= self.providers.poll_catalog();
+        if self.providers.poll_catalog() {
+            self.log_catalog_error();
+            changed = true;
+        }
         changed |= self.poll_downloads();
         let mut open_after_save = None;
         for event in self.worker.poll() {
@@ -125,6 +124,7 @@ impl Workspace {
                 error,
                 attempted_save: true,
             } => {
+                self.record_error("本地模型", &error);
                 self.message = error.clone();
                 self.models.error = Some(error);
                 self.router.go(Screen::Settings);
@@ -134,6 +134,9 @@ impl Workspace {
                 self.home.history_error = result
                     .err()
                     .map(|error| format!("无法保存最近记录：{error}"));
+                if let Some(error) = &self.home.history_error {
+                    self.errors.push("最近记录", self.providers.redact(error));
+                }
             }
             Event::ProvidersSaved(providers) => self.providers_saved(providers),
             Event::ApiUsage { usage, failed } => self.usage.record(usage.as_ref(), failed),
@@ -189,6 +192,13 @@ impl Workspace {
     }
 
     fn job_failed(&mut self, error: String) {
+        let source = match self.foreground {
+            Foreground::Working(source) => source,
+            Foreground::SavingProviders => "翻译服务商",
+            Foreground::LoadingModels => "本地模型",
+            _ => "后台任务",
+        };
+        self.record_error(source, &error);
         if matches!(self.foreground, Foreground::SavingProviders) {
             self.providers.error = Some(error.clone());
         }

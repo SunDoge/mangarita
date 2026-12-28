@@ -75,7 +75,7 @@ impl Toolbar<'_> {
                 }
                 let can_translate =
                     self.has_source && self.providers.selected.is_some() && !self.busy;
-                if nova::button("翻译全部").icon(&icons::SPARKLES).primary().disabled(!can_translate).show(ui).clicked() {
+                if plico_sakuga::impact_button(ui, "翻译全部", &icons::SPARKLES, 104., !can_translate) {
                     action = Some(Action::Translate);
                 }
                 if nova::button(if self.editing { "完成编辑" } else { "编辑标框" }).ghost().show(ui).clicked() {

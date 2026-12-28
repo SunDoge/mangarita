@@ -141,3 +141,18 @@ fn first_manual_region_opens_the_editors_and_deletes_cleanly() {
     assert!(ui.find("删除区域").is_none());
     assert!(ui.find("画文本框").is_some());
 }
+
+#[test]
+fn success_toast_expires_without_changing_navigation() {
+    let mut app = Workspace::isolated_preview();
+    app.toast.notify("工程已保存");
+    let mut ui = min_window(app);
+    ui.advance(Duration::from_millis(500));
+    assert!(ui.find("工程已保存").is_some());
+    ui.click_button("工作台");
+    ui.advance(Duration::from_secs(3));
+    assert!(ui.find("工程已保存").is_none());
+    assert!(ui.view().router.show(Screen::Reader));
+    ui.click_button("返回");
+    assert!(ui.view().router.show(Screen::Home));
+}

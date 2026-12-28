@@ -51,6 +51,10 @@ fn browsing_reads_only_metadata_and_install_fetches_only_the_selected_file() {
         .add_bytes(b"not requested", detector(false))
         .unwrap();
     let nano = publisher.add_bytes(b"selected", detector(true)).unwrap();
+    // ModelScope publishes artifact entries alongside file records in its log.
+    publisher
+        .create_artifact(detector(true), [artim_core::Member::new("model", &nano.id)])
+        .unwrap();
     let source = LocalStore::new(dir.path().join("remote"));
     let kind = Kind::Detector;
     let local = dir.path().join(kind.repository());
@@ -97,7 +101,7 @@ fn browsing_reads_only_metadata_and_install_fetches_only_the_selected_file() {
 #[test]
 fn require_a_matching_artim_vocabulary_even_if_the_model_embeds_one() {
     let dir = tempfile::tempdir().unwrap();
-    let mut repo = Repository::init(dir.path()).unwrap();
+    let mut repo = Repository::init(dir.path().join(Kind::Ocr.repository())).unwrap();
     repo.add_bytes(b"standalone", ocr(true)).unwrap();
     repo.add_bytes(b"paired", ocr(false)).unwrap();
     repo.add_bytes(
@@ -132,6 +136,12 @@ fn require_a_matching_artim_vocabulary_even_if_the_model_embeds_one() {
             .iter()
             .all(|m| m.vocabulary() == Some(path.as_path()))
     );
+    let steps = std::cell::RefCell::new(Vec::new());
+    download_with_progress(dir.path(), &models[..1], &|| true, &|_, done, total| {
+        steps.borrow_mut().push((done, total));
+    })
+    .unwrap();
+    assert_eq!(steps.into_inner(), [(0, 2), (1, 2)]);
 }
 
 #[test]
@@ -157,4 +167,34 @@ fn cancellation_does_not_start_a_transfer() {
     let result: Result<(), _> =
         registry::run(&|| false, async { panic!("cancelled work was polled") });
     assert!(result.unwrap_err().contains("取消"));
+}
+
+#[test]
+#[ignore = "downloads two public ModelScope models and requires ONNX Runtime"]
+fn live_catalog_from_empty_cache() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path().join("便携版/data/models");
+    let catalog = Catalog::refresh(&root, &|| true).unwrap();
+    assert!(catalog.warnings.is_empty(), "{:?}", catalog.warnings);
+    let models = Kind::ALL.map(|kind| {
+        catalog
+            .models
+            .iter()
+            .filter(|m| m.kind == kind)
+            .min_by_key(|m| m.size())
+            .unwrap()
+            .clone()
+    });
+    download(&root, &models, &|| true, &|msg| eprintln!("{msg}")).unwrap();
+    for model in &models {
+        assert!(Model::installed(&root, model.kind, model.path(), model.vocabulary()).is_some());
+    }
+    let library = crate::settings::default_ort_library();
+    manga_inference::Detector::load(models[0].path(), library.as_deref()).unwrap();
+    manga_inference::Ocr::load(
+        models[1].path(),
+        models[1].vocabulary().unwrap(),
+        library.as_deref(),
+    )
+    .unwrap();
 }

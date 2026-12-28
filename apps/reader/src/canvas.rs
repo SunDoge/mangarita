@@ -141,13 +141,21 @@ impl Workspace {
         }) || size != self.canvas.font_size as f32
         {
             self.message = "内容或字号已变化，请重新回填译文。".into();
+            self.errors.push("译文回填", self.message.clone());
             return false;
         }
         if !self.canvas.state.set_scene_overlay(Some(scene.clone())) {
             self.canvas.preview = None;
             self.canvas.warning = None;
             self.message = "画布图片尚未就绪，请重新回填译文。".into();
+            self.errors.push("译文回填", self.message.clone());
             return false;
+        }
+        for failure in failures {
+            self.record_error(
+                "译文回填",
+                &format!("区域 {}：{}", failure.id, failure.message),
+            );
         }
         self.canvas.preview = Some(scene);
         self.canvas.warning = failures.first().map(|first| {

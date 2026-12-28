@@ -133,7 +133,10 @@ impl Workspace {
         };
         match self.models.form.resolve(paths.config.clone()) {
             Ok(job) => self.start(job),
-            Err(error) => self.models.error = Some(error),
+            Err(error) => {
+                self.record_error("本地模型", &error);
+                self.models.error = Some(error);
+            }
         }
     }
 
@@ -147,6 +150,7 @@ impl Workspace {
         self.models.blocked = false;
         self.message = "检测模型已加载。".into();
         if let Some(ocr) = ocr {
+            self.toast.notify("模型已加载并保存");
             self.message = "检测和 OCR 模型已加载并保存。".into();
             self.model = detector.model.to_string_lossy().into_owned();
             self.models.library.clone_from(&detector.library);
@@ -167,6 +171,9 @@ impl Workspace {
         self.recognition.cancel_pending();
         self.canvas.pending_fill = false;
         self.reset_running(Some(&error));
+        if !self.models.blocked || self.models.error.as_ref() != Some(&error) {
+            self.record_error("本地模型", &error);
+        }
         self.message = error.clone();
         self.models.error = Some(error);
         self.models.blocked = true;
