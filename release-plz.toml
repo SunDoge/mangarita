@@ -19,3 +19,9 @@ git_release_name = "Mangarita v{{ version }}"
 changelog_update = true
 changelog_path = "CHANGELOG.md"
 changelog_include = ["manga-ai", "manga-core", "manga-inference", "manga-service", "manga-typeset", "plico-sakuga"]
+
+# App tags predate this private crate. Keep release-plz from looking it up in v0.1.0.
+[[package]]
+name = "plico-sakuga"
+git_tag_name = "plico-sakuga-v{{ version }}"
+release = false
