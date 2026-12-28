@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2](https://github.com/SunDoge/mangarita/compare/v0.1.1...v0.1.2) - 2026-12-28
+
+### Fixed
+
+- handle native model paths and keep images portable with manga projects
+
+### Other
+
+- compare canonical image paths when Windows uses short temp names
+
 ## [0.1.1](https://github.com/SunDoge/mangarita/compare/v0.1.0...v0.1.1) - 2026-12-28
 
 ### Added
