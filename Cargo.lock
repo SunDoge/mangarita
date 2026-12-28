@@ -2240,7 +2240,7 @@ checksum = "fc04a4c58212d57930a24bf47d3fa87485264a3a054e9c10e042eb373573ad3c"
 
 [[package]]
 name = "manga-ai"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.22.1",
  "image",
@@ -2255,7 +2255,7 @@ dependencies = [
 
 [[package]]
 name = "manga-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -2265,7 +2265,7 @@ dependencies = [
 
 [[package]]
 name = "manga-inference"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "image",
  "manga-core",
@@ -2277,7 +2277,7 @@ dependencies = [
 
 [[package]]
 name = "manga-service"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "artim-core",
  "artim-modelscope",
@@ -2302,7 +2302,7 @@ dependencies = [
 
 [[package]]
 name = "manga-typeset"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "image",
  "kurbo",
@@ -2320,7 +2320,7 @@ dependencies = [
 
 [[package]]
 name = "mangarita"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "image",
  "manga-ai",
@@ -3329,7 +3329,7 @@ dependencies = [
 
 [[package]]
 name = "plico-sakuga"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "plico",
  "plico-tree",
