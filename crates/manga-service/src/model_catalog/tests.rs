@@ -57,7 +57,7 @@ fn browsing_reads_only_metadata_and_install_fetches_only_the_selected_file() {
         .unwrap();
     let source = LocalStore::new(dir.path().join("remote"));
     let kind = Kind::Detector;
-    let local = dir.path().join(kind.repository());
+    let local = kind.directory(dir.path());
     registry::run(&|| true, async {
         Sync::from_repository(publisher, "local")
             .await
@@ -101,7 +101,8 @@ fn browsing_reads_only_metadata_and_install_fetches_only_the_selected_file() {
 #[test]
 fn require_a_matching_artim_vocabulary_even_if_the_model_embeds_one() {
     let dir = tempfile::tempdir().unwrap();
-    let mut repo = Repository::init(dir.path().join(Kind::Ocr.repository())).unwrap();
+    let directory = Kind::Ocr.directory(dir.path());
+    let mut repo = Repository::init(&directory).unwrap();
     repo.add_bytes(b"standalone", ocr(true)).unwrap();
     repo.add_bytes(b"paired", ocr(false)).unwrap();
     repo.add_bytes(
@@ -114,11 +115,7 @@ fn require_a_matching_artim_vocabulary_even_if_the_model_embeds_one() {
         json!({"format":"json","vocabulary_sha256":"chars-v1"}),
     )
     .unwrap();
-    assert!(
-        compatible_models(Kind::Ocr, repo.root())
-            .unwrap()
-            .is_empty()
-    );
+    assert!(compatible_models(Kind::Ocr, &directory).unwrap().is_empty());
 
     let vocab = repo
         .add_bytes(
@@ -128,8 +125,8 @@ fn require_a_matching_artim_vocabulary_even_if_the_model_embeds_one() {
             }),
         )
         .unwrap();
-    let path = repo.blob_path(&vocab.blake3).unwrap();
-    let models = compatible_models(Kind::Ocr, repo.root()).unwrap();
+    let path = registry::asset_path(&repo, &directory, &vocab.blake3).unwrap();
+    let models = compatible_models(Kind::Ocr, &directory).unwrap();
     assert_eq!(models.len(), 2);
     assert!(
         models
@@ -147,9 +144,10 @@ fn require_a_matching_artim_vocabulary_even_if_the_model_embeds_one() {
 #[test]
 fn verified_artifacts_load_offline_and_an_updated_id_requires_reselection() {
     let dir = tempfile::tempdir().unwrap();
-    let mut repo = Repository::init(dir.path().join(Kind::Detector.repository())).unwrap();
+    let directory = Kind::Detector.directory(dir.path());
+    let mut repo = Repository::init(&directory).unwrap();
     let record = repo.add_bytes(b"original", detector(true)).unwrap();
-    let models = compatible_models(Kind::Detector, repo.root()).unwrap();
+    let models = compatible_models(Kind::Detector, &directory).unwrap();
     download(dir.path(), &models, &|| true, &|_| {}).unwrap();
     let found = Model::installed(dir.path(), Kind::Detector, models[0].path(), None).unwrap();
     assert_eq!(found.name, "YOLOX Nano");

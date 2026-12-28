@@ -166,6 +166,13 @@ impl Workspace {
             && !self.models.ready(&self.model)
             && !self.model.is_empty()
         {
+            if self.models.needs_setup && matches!(Path::new(&self.model).try_exists(), Ok(false)) {
+                self.recognition.cancel_pending();
+                self.models.blocked = true;
+                self.message = "首次识别前，请从 ModelScope 下载模型或选择本地模型目录。".into();
+                self.router.go(Screen::Settings);
+                return;
+            }
             self.start(Job::LoadDetector(self.models.detector(&self.model)));
             return;
         }

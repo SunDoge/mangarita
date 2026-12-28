@@ -66,7 +66,7 @@ pub(super) async fn sync(
 pub(super) async fn refresh(root: &Path, kind: Kind) -> Result<(), String> {
     // A first-time SQLite initialization may block on disk sync. Keep that
     // work off the I/O executor and outside the remote request's timeout.
-    let directory = root.join(kind.repository());
+    let directory = kind.directory(root);
     let repo = tokio::task::spawn_blocking(move || Repository::open_or_init(directory))
         .await
         .map_err(|e| e.to_string())?
@@ -81,7 +81,7 @@ pub(super) async fn refresh(root: &Path, kind: Kind) -> Result<(), String> {
 }
 
 pub(super) async fn install(root: &Path, kind: Kind, asset: &Asset) -> Result<(), Box<dyn Error>> {
-    let directory = root.join(kind.repository());
+    let directory = kind.directory(root);
     let repo = Repository::open(&directory)?;
     // The same Artim ID can acquire new content. Never silently install a
     // revision different from the one the user reviewed in the catalog.

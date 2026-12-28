@@ -31,25 +31,25 @@ impl ModelForm {
     }
 
     fn resolve(&self, config: PathBuf) -> Result<Job, String> {
-        if [&self.detector, &self.ocr, &self.vocab]
-            .iter()
-            .any(|path| path.trim().is_empty())
-        {
+        let [detector, ocr, vocab, runtime] =
+            [&self.detector, &self.ocr, &self.vocab, &self.runtime]
+                .map(|path| settings::pasted_path(path));
+        if detector.is_empty() || ocr.is_empty() || vocab.is_empty() {
             return Err("请填写检测模型、OCR 模型和词表路径。".into());
         }
-        let library = if self.runtime.trim().is_empty() {
+        let library = if runtime.is_empty() {
             settings::default_ort_library()
         } else {
-            Some(settings::resolve_asset(self.runtime.trim()))
+            Some(settings::resolve_asset(runtime))
         };
         Ok(Job::LoadModels {
             detector: worker::ModelSpec {
-                model: settings::resolve_asset(self.detector.trim()),
+                model: settings::resolve_asset(detector),
                 library: library.clone(),
             },
             ocr: worker::OcrSpec {
-                model: settings::resolve_asset(self.ocr.trim()),
-                vocab: settings::resolve_asset(self.vocab.trim()),
+                model: settings::resolve_asset(ocr),
+                vocab: settings::resolve_asset(vocab),
                 library,
             },
             save_to: config,
@@ -65,6 +65,7 @@ pub(super) struct Models {
     pub ocr_vocab: PathBuf,
     pub form: ModelForm,
     pub auto_load: bool,
+    pub needs_setup: bool,
     pub blocked: bool,
     pub error: Option<String>,
     pub downloads: Option<Downloads>,
@@ -73,10 +74,11 @@ pub(super) struct Models {
 
 impl Models {
     pub fn new(detector: &str, library: Option<PathBuf>) -> Self {
+        let defaults = settings::Settings::default();
         let mut models = Self {
             library: library.filter(|p| !p.as_os_str().is_empty()),
-            ocr_model: "models/ocr.onnx".into(),
-            ocr_vocab: "models/ocr-vocab.json".into(),
+            ocr_model: defaults.ocr_model,
+            ocr_vocab: defaults.ocr_vocab,
             ..Self::default()
         };
         models.refresh_form(detector, None);
@@ -148,6 +150,7 @@ impl Workspace {
         let recovering = self.models.blocked;
         self.models.error = None;
         self.models.blocked = false;
+        self.models.needs_setup = false;
         self.message = "检测模型已加载。".into();
         if let Some(ocr) = ocr {
             self.toast.notify("模型已加载并保存");

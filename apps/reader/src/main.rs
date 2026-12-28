@@ -80,21 +80,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         scenario.render_tree(move |_| app)?.write_png(output)?;
         return Ok(());
     }
+    let defaults = manga_service::settings::Settings::default();
     let library = options
         .ort_library
         .map(manga_service::settings::resolve_asset);
     if let Some(path) = options.ocr {
         let image = image::open(path)?.to_rgb8();
-        let model = manga_service::settings::resolve_asset(
-            options
-                .ocr_model
-                .unwrap_or_else(|| "models/ocr.onnx".into()),
-        );
-        let vocab = manga_service::settings::resolve_asset(
-            options
-                .ocr_vocab
-                .unwrap_or_else(|| "models/ocr-vocab.json".into()),
-        );
+        let model =
+            manga_service::settings::resolve_asset(options.ocr_model.unwrap_or(defaults.ocr_model));
+        let vocab =
+            manga_service::settings::resolve_asset(options.ocr_vocab.unwrap_or(defaults.ocr_vocab));
         let library = library.or_else(default_ort_library);
         let ocr = manga_inference::Ocr::load(&model, &vocab, library.as_deref())?;
         let started = std::time::Instant::now();
@@ -111,9 +106,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if let Some(path) = options.detect {
         let image = image::open(path)?.to_rgb8();
-        let model = manga_service::settings::resolve_asset(
-            options.model.unwrap_or_else(|| "models/text.onnx".into()),
-        );
+        let model = manga_service::settings::resolve_asset(options.model.unwrap_or(defaults.model));
         let library = library.or_else(default_ort_library);
         let mut detector = manga_inference::Detector::load(&model, library.as_deref())?;
         let output = detector.detect(&image, 0.25, 0.65)?;

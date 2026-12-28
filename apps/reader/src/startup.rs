@@ -46,9 +46,13 @@ impl Workspace {
                 Some("找不到应用配置目录".into()),
             ),
         };
+        let defaults = settings::Settings::default();
+        let first_setup = model.is_none()
+            && config.model == defaults.model
+            && paths.as_ref().is_some_and(|paths| !paths.config.exists());
         let model = model
             .map(settings::resolve_asset)
-            .unwrap_or_else(|| settings::installed_asset(&config.model, "models/text.onnx"));
+            .unwrap_or_else(|| settings::installed_asset(&config.model, defaults.model));
         let library = library.map(settings::resolve_asset).or_else(|| {
             if std::env::var_os("ORT_DYLIB_PATH").is_some() {
                 return None;
@@ -74,7 +78,9 @@ impl Workspace {
             }
             None => ProviderEditor::new(None, settings::environment_key()),
         };
+
         let mut app = Self::with_providers(model, library, providers);
+        app.models.needs_setup = first_setup;
         if let Some(error) = &app.providers.error {
             app.errors.push("翻译服务商", app.providers.redact(error));
         }
@@ -84,8 +90,8 @@ impl Workspace {
             settings::resolve_asset(&config.ocr_vocab),
         );
         if !ocr_model.is_file() || !ocr_vocab.is_file() {
-            let bundled_model = settings::resolve_asset("models/ocr.onnx");
-            let bundled_vocab = settings::resolve_asset("models/ocr-vocab.json");
+            let bundled_model = settings::resolve_asset(defaults.ocr_model);
+            let bundled_vocab = settings::resolve_asset(defaults.ocr_vocab);
             if bundled_model.is_file() && bundled_vocab.is_file() {
                 (ocr_model, ocr_vocab) = (bundled_model, bundled_vocab);
             }

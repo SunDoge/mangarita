@@ -14,7 +14,7 @@ impl AppPaths {
     pub fn discover() -> Option<Self> {
         if let Some(root) = executable_dir().filter(|root| is_portable_root(root)) {
             return Some(Self {
-                config: root.join("data/settings.json"),
+                config: root.join("data").join("settings.json"),
                 data: root.join("data"),
                 cache: root.join("cache"),
             });
@@ -72,13 +72,22 @@ fn asset_path_for_storage(path: &Path, root: Option<&Path>) -> PathBuf {
         .to_owned()
 }
 
+/// Text copied with Windows Explorer’s “Copy as path” includes double quotes.
+pub fn pasted_path(input: &str) -> &str {
+    let input = input.trim();
+    input
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .unwrap_or(input)
+}
+
 /// Resolve packaged assets next to the executable without breaking repository
 /// development, where `models/` lives under the current workspace directory.
 pub fn resolve_asset(path: impl AsRef<Path>) -> PathBuf {
-    let path = path.as_ref();
+    let path = manga_core::native_path(path.as_ref());
     let working = std::env::current_dir().ok();
     let executable = executable_dir();
-    resolve_asset_from(path, working.as_deref(), executable.as_deref())
+    resolve_asset_from(&path, working.as_deref(), executable.as_deref())
 }
 
 /// Prefer an existing configured file and recover from stale saved paths using the bundled asset.
@@ -172,10 +181,10 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             version: 1,
-            model: "models/text.onnx".into(),
+            model: Path::new("models").join("text.onnx"),
             library: None,
-            ocr_model: "models/ocr.onnx".into(),
-            ocr_vocab: "models/ocr-vocab.json".into(),
+            ocr_model: Path::new("models").join("ocr.onnx"),
+            ocr_vocab: Path::new("models").join("ocr-vocab.json"),
             font_size: 28.,
         }
     }
@@ -293,6 +302,31 @@ impl AppPaths {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_model_paths_and_quoted_input() {
+        let defaults = Settings::default();
+        for path in [defaults.model, defaults.ocr_model, defaults.ocr_vocab] {
+            assert_eq!(
+                path.as_os_str(),
+                Path::new("models")
+                    .join(path.file_name().unwrap())
+                    .as_os_str()
+            );
+        }
+        assert_eq!(pasted_path(r#"  "漫画 第 1 页.png"  "#), "漫画 第 1 页.png");
+        assert_eq!(pasted_path(r#""unfinished"#), r#""unfinished"#);
+        #[cfg(windows)]
+        assert_eq!(
+            resolve_asset(r"C:\漫画\models/text.onnx").as_os_str(),
+            r"C:\漫画\models\text.onnx"
+        );
+        #[cfg(unix)]
+        assert_eq!(
+            resolve_asset(r"/tmp/漫画\1.png").as_os_str(),
+            r"/tmp/漫画\1.png"
+        );
+    }
+
     #[test]
     fn round_trip_atomic_replace_and_missing_defaults() {
         let dir = tempfile::tempdir().unwrap();

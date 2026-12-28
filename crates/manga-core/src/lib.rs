@@ -2,6 +2,16 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+/// Convert slash-separated paths from project files or settings to native form.
+/// Backslashes are legal filename characters on Unix.
+pub fn native_path(path: &Path) -> std::borrow::Cow<'_, Path> {
+    #[cfg(windows)]
+    if let Some(text) = path.to_str().filter(|s| s.contains('/')) {
+        return std::borrow::Cow::Owned(PathBuf::from(text.replace('/', "\\")));
+    }
+    std::borrow::Cow::Borrowed(path)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Rect(pub [f32; 4]);
 impl Rect {
@@ -210,14 +220,19 @@ impl Project {
                 version: project.version,
             });
         }
+        let absolute = std::path::absolute(path).map_err(|source| Error::Io { source })?;
+        let directory = absolute.parent().ok_or(Error::Invalid)?;
         let mut ids = std::collections::HashSet::new();
         for page in &mut project.pages {
             if page.width == 0 || page.height == 0 || !ids.insert(page.id) {
                 return Err(Error::Invalid);
             }
-            if page.path.is_relative() {
-                page.path = path.parent().unwrap_or(Path::new(".")).join(&page.path);
-            }
+            let image = native_path(&page.path);
+            page.path = if image.is_relative() {
+                directory.join(image)
+            } else {
+                dunce::simplified(&image).to_owned()
+            };
             for region in &mut page.regions {
                 if !ids.insert(region.id) {
                     return Err(Error::Invalid);
@@ -243,13 +258,35 @@ impl Project {
         Ok(project)
     }
     pub fn save(&self, path: &Path) -> Result<(), Error> {
+        self.clone().save_snapshot(path)
+    }
+
+    /// Write an owned background save without duplicating pages and translations.
+    pub fn save_snapshot(mut self, path: &Path) -> Result<(), Error> {
         let directory = path
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
         let temp =
             tempfile::NamedTempFile::new_in(directory).map_err(|source| Error::Io { source })?;
-        serde_json::to_writer_pretty(temp.as_file(), self)
+        // Keep the live document absolute for thumbnails, inference and Save As.
+        // Only pages within the project directory travel with the project.
+        let root = dunce::canonicalize(directory).map_err(|source| Error::Io { source })?;
+        for page in &mut self.pages {
+            let image = dunce::simplified(&page.path);
+            if let Ok(relative) = image.strip_prefix(&root)
+                && relative
+                    .components()
+                    .all(|part| matches!(part, std::path::Component::Normal(_)))
+            {
+                // Use forward slashes on disk so projects also open on Unix.
+                page.path = match relative.to_str() {
+                    Some(text) if cfg!(windows) => text.replace('\\', "/").into(),
+                    _ => relative.to_owned(),
+                };
+            }
+        }
+        serde_json::to_writer_pretty(temp.as_file(), &self)
             .map_err(|source| Error::Json { source })?;
         temp.as_file()
             .sync_all()
@@ -273,6 +310,36 @@ pub enum Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_paths_preserve_external_images_and_rebase_on_save_as() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(temp.path()).unwrap();
+        let chapter = root.join("漫画");
+        std::fs::create_dir(&chapter).unwrap();
+        let mut project = Project::default();
+        for (id, path) in [(1, chapter.join("封面.png")), (2, root.join("外部.png"))] {
+            project.pages.push(Page {
+                id,
+                path,
+                width: 1,
+                height: 1,
+                regions: vec![],
+            });
+        }
+        let path = chapter.join("第一卷.manga");
+        project.save(&path).unwrap();
+        let stored: Project = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(stored.pages[0].path, Path::new("封面.png"));
+        assert_eq!(stored.pages[1].path, project.pages[1].path);
+        let opened = Project::load(&path).unwrap();
+        let other = root.join("合订本.manga");
+        opened.save(&other).unwrap();
+        let reopened = Project::load(&other).unwrap();
+        for (original, page) in project.pages.iter().zip(reopened.pages) {
+            assert_eq!(original.path, page.path);
+        }
+    }
 
     #[test]
     fn old_regions_default_to_automatic_and_manual_orientation_wins() {

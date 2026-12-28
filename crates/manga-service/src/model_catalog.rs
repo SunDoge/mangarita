@@ -25,6 +25,10 @@ impl Kind {
         }
     }
 
+    fn directory(self, root: &Path) -> PathBuf {
+        root.join(self.repository().split('/').collect::<PathBuf>())
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Detector => "检测模型",
@@ -76,7 +80,7 @@ impl Model {
         file: &Path,
         vocabulary: Option<&Path>,
     ) -> Option<Self> {
-        let dir = root.join(kind.repository());
+        let dir = kind.directory(root);
         if !file.starts_with(&dir) {
             return None;
         }
@@ -223,7 +227,7 @@ impl Catalog {
                         .warnings
                         .push(format!("{}刷新失败：{error}", kind.label()));
                 }
-                match compatible_models(kind, &root.join(kind.repository())) {
+                match compatible_models(kind, &kind.directory(root)) {
                     Ok(models) => catalog.models.extend(models),
                     Err(error) => catalog
                         .warnings

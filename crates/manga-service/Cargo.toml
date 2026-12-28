@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+dunce = "1"
 manga-core.workspace = true
 manga-inference.workspace = true
 manga-ai.workspace = true

@@ -74,10 +74,11 @@ impl HomePage<'_> {
             TextRole::Label.text("本地路径").show(ui);
             let submitted = nova::field(text_input("文件或文件夹路径", self.path)).placeholder("粘贴文件或文件夹路径，按 Enter 打开")
                 .width(0.).grow(1.).min_width(0.).show(ui).submitted();
-            let available = !self.busy && !self.path.trim().is_empty();
+            let path = settings::pasted_path(self.path);
+            let available = !self.busy && !path.is_empty();
             let clicked = nova::button("打开路径").disabled(!available).show(ui).clicked();
             if available && (clicked || submitted) {
-                open = Some(PathBuf::from(self.path.trim()));
+                open = Some(PathBuf::from(path));
             }
         });
         if let Some(error) = self.error {

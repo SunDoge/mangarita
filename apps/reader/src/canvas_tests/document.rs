@@ -137,7 +137,7 @@ fn unreadable_project_does_not_replace_the_current_canvas() {
     app.open(project_file);
     drain_foreground(&mut app);
     assert_eq!(
-        app.current().unwrap().path,
+        app.current().unwrap().path.canonicalize().unwrap(),
         std::fs::canonicalize(valid).unwrap()
     );
     assert!(Arc::ptr_eq(
@@ -179,7 +179,7 @@ fn native_open_returns_one_path_to_the_worker() {
     ui.frame();
     drain_foreground(ui.view_mut());
     assert_eq!(
-        ui.view().current().unwrap().path,
+        ui.view().current().unwrap().path.canonicalize().unwrap(),
         path.canonicalize().unwrap()
     );
     assert!(ui.view().router.show(Screen::Reader));
@@ -252,7 +252,13 @@ fn save_before_open_uses_the_existing_project_path_and_commits_before_switching(
     }
     assert!(!driver.view().is_busy());
     assert_eq!(
-        driver.view().current().unwrap().path,
+        driver
+            .view()
+            .current()
+            .unwrap()
+            .path
+            .canonicalize()
+            .unwrap(),
         std::fs::canonicalize(second).unwrap()
     );
     assert!(!driver.view().document.dirty());
@@ -420,4 +426,73 @@ fn failed_history_save_does_not_interrupt_the_open_picker() {
     assert!(dir.path().join("history.json").is_file());
     assert!(matches!(app.foreground, Foreground::Picking { .. }));
     assert_eq!(app.message, message);
+}
+
+#[test]
+fn quoted_folder_and_relocated_project_load_images_and_thumbnails() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("原稿 01");
+    let images = root.join("第 1 话");
+    std::fs::create_dir_all(&images).unwrap();
+    for name in ["页 1.PNG", "页 2.png"] {
+        image::RgbImage::new(36, 48)
+            .save_with_format(images.join(name), image::ImageFormat::Png)
+            .unwrap();
+    }
+
+    let mut app = Workspace::isolated_preview();
+    app.home.path = format!(r#"  "{}"  "#, images.display());
+    let mut ui = TreeTester::with_viewport(app, Size::new(1120., 720.));
+    ui.click_button("打开路径");
+    let mut app = ui.source.view;
+    drain_foreground(&mut app);
+    assert_eq!(app.project.pages.len(), 2, "{}", app.message);
+    let project = root.join("第一卷.manga");
+    app.project.save(&project).unwrap();
+    assert!(app.project.pages[0].path.is_absolute());
+    let json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&project).unwrap()).unwrap();
+    assert_eq!(json["pages"][0]["path"], "第 1 话/页 1.PNG");
+    drop(app);
+
+    let moved = temp.path().join("移动 后");
+    std::fs::rename(root, &moved).unwrap();
+    let mut app = Workspace::isolated_preview();
+    app.open(moved.join("第一卷.manga"));
+    drain_foreground(&mut app);
+    assert!(app.canvas.original.is_some(), "{}", app.message);
+    assert!(app.thumbnails.images.contains_key(&app.project.pages[0].id));
+    assert!(app.go_to_page(1));
+    drain_foreground(&mut app);
+    assert_eq!(app.editor.page, 1);
+    let second = app.current().unwrap();
+    assert!(app.thumbnails.images.contains_key(&second.id));
+    assert_eq!(
+        second.path.canonicalize().unwrap(),
+        moved
+            .join("第 1 话")
+            .join("页 2.png")
+            .canonicalize()
+            .unwrap()
+    );
+    #[cfg(windows)]
+    assert!(!second.path.to_string_lossy().contains('/'));
+}
+
+#[test]
+fn first_run_without_models_keeps_image_and_offers_setup_without_error() {
+    let temp = tempfile::tempdir().unwrap();
+    let image = temp.path().join("封面 1.png");
+    image::RgbImage::new(20, 30).save(&image).unwrap();
+    let mut app = Workspace::new(temp.path().join("text.onnx"), None);
+    app.models.needs_setup = true;
+    app.models.auto_load = true;
+    app.open(image);
+    drain_foreground(&mut app);
+    assert!(app.router.show(Screen::Settings));
+    assert!(app.canvas.original.is_some());
+    assert!(app.models.error.is_none());
+    assert!(app.message.contains("首次识别"));
+    let ui = TreeTester::with_viewport(app, Size::new(1120., 720.));
+    assert!(ui.find("错误记录").is_some());
 }

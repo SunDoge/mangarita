@@ -2257,6 +2257,7 @@ dependencies = [
 name = "manga-core"
 version = "0.1.1"
 dependencies = [
+ "dunce",
  "serde",
  "serde_json",
  "snafu",
@@ -2283,6 +2284,7 @@ dependencies = [
  "artim-modelscope",
  "artim-sync",
  "directories",
+ "dunce",
  "image",
  "manga-ai",
  "manga-core",

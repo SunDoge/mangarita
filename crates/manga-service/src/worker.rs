@@ -311,7 +311,7 @@ fn has_extension(path: &std::path::Path, extension: &str) -> bool {
 }
 
 fn open(path: PathBuf, current: &impl Fn() -> bool, emit: &impl Fn(Event)) -> Result<(), String> {
-    let path = std::fs::canonicalize(&path)
+    let path = dunce::canonicalize(&path)
         .map_err(|error| format!("无法打开 {}：{error}", path.display()))?;
     let kind = if path.is_dir() {
         crate::settings::RecentKind::Folder
@@ -830,7 +830,7 @@ fn execute(
             if !current() {
                 return Ok(());
             }
-            project.save(&path).map_err(|e| e.to_string())?;
+            project.save_snapshot(&path).map_err(|e| e.to_string())?;
             emit(Event::Saved(path));
             Ok(())
         }
