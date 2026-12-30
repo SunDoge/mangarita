@@ -9,7 +9,7 @@ use plico_renderer::{
     text::{TextContext, layout_text_styled},
 };
 use plico_text::vertical;
-use std::{path::Path, sync::Arc};
+use std::{borrow::Cow, path::Path, sync::Arc};
 use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Debug, snafu::Snafu)]
@@ -316,6 +316,43 @@ fn validate_size(size: f32) -> Result<(), Error> {
         Ok(())
     }
 }
+// Keep the original slice for wrapping and editing. Only the native vertical
+// renderer sees the combined glyph. Never split a grapheme or cross a newline.
+fn vertical_cells(text: &str) -> impl Iterator<Item = (&str, &str)> {
+    let mut clusters = text.grapheme_indices(true).peekable();
+    std::iter::from_fn(move || {
+        let (start, first) = clusters.next()?;
+        let Some(&(next, second)) = clusters.peek() else {
+            return Some((first, first));
+        };
+        // Use text presentation for the two symbols that also have emoji forms.
+        let glyph = match (first, second) {
+            ("!" | "！", "?" | "？") => "⁉\u{fe0e}",
+            ("?" | "？", "!" | "！") => "⁈",
+            ("!" | "！", "!" | "！") => "‼\u{fe0e}",
+            ("?" | "？", "?" | "？") => "⁇",
+            _ => return Some((first, first)),
+        };
+        clusters.next();
+        Some((&text[start..next + second.len()], glyph))
+    })
+}
+
+fn vertical_text(text: &str) -> Cow<'_, str> {
+    if !text.contains(['!', '?', '！', '？']) {
+        return Cow::Borrowed(text);
+    }
+    let mut result = String::with_capacity(text.len());
+    for (_, glyph) in vertical_cells(text) {
+        result.push_str(glyph);
+    }
+    if result == text {
+        Cow::Borrowed(text)
+    } else {
+        Cow::Owned(result)
+    }
+}
+
 fn fit_text(
     engine: &mut vertical::Engine,
     id: u64,
@@ -331,11 +368,20 @@ fn fit_text(
     if available.iter().any(|v| *v <= 0.) {
         return Err(Error::Overflow { id });
     }
+    let original = text.trim();
+    let mut text = vertical_text(original);
     for size in (8..=preferred.floor() as u32).rev() {
-        let mut request = vertical::Request::new(text.trim(), available, f64::from(size));
-        let bitmap = engine
+        let mut request = vertical::Request::new(&text, available, f64::from(size));
+        let mut bitmap = engine
             .rasterize(&request)
             .map_err(|source| Error::Native { source })?;
+        if bitmap.missing_glyphs.unwrap_or(0) > 0 && matches!(text, Cow::Owned(_)) {
+            text = Cow::Borrowed(original);
+            request = vertical::Request::new(&text, available, f64::from(size));
+            bitmap = engine
+                .rasterize(&request)
+                .map_err(|source| Error::Native { source })?;
+        }
         if bitmap.missing_glyphs.is_some_and(|count| count > 0) {
             return Err(Error::MissingGlyph);
         }
@@ -369,7 +415,7 @@ pub fn wrap(text: &str, rows: usize) -> Vec<String> {
     assert!(rows > 0);
     let mut output = Vec::new();
     for line in text.split('\n') {
-        let clusters: Vec<_> = line.graphemes(true).collect();
+        let clusters: Vec<_> = vertical_cells(line).map(|(cell, _)| cell).collect();
         if clusters.is_empty() {
             output.push(String::new());
             continue;
@@ -400,6 +446,10 @@ fn prohibited_column_start(cluster: &str) -> bool {
             '，' | '。'
                 | '！'
                 | '？'
+                | '⁉'
+                | '⁈'
+                | '‼'
+                | '⁇'
                 | '；'
                 | '：'
                 | '、'
@@ -431,6 +481,31 @@ fn prohibited_column_end(cluster: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn paired_punctuation_occupies_one_vertical_cell() {
+        for (input, expected) in [
+            ("呀!?", "呀⁉\u{fe0e}"),
+            ("呀！？", "呀⁉\u{fe0e}"),
+            ("？!", "⁈"),
+            ("！!", "‼\u{fe0e}"),
+            ("?？", "⁇"),
+            ("!?!", "⁉\u{fe0e}!"),
+        ] {
+            assert_eq!(vertical_text(input), expected);
+            assert_eq!(wrap(input, 1).concat(), input);
+        }
+        assert_eq!(wrap("呀！？你好", 2), ["呀！？", "你好"]);
+        assert_eq!(wrap("什么?!", 2), ["什", "么?!"]);
+        assert_eq!(wrap("呀⁉", 2), ["呀⁉"]);
+    }
+
+    #[test]
+    fn punctuation_respects_explicit_breaks_and_grapheme_boundaries() {
+        let text = "!\n？ ! ?！\u{fe0f}⁉️ か\u{3099}？！";
+        assert_eq!(vertical_text(text), "!\n？ ! ?！\u{fe0f}⁉️ か\u{3099}⁈");
+        assert!(matches!(vertical_text("真的？"), Cow::Borrowed(_)));
+    }
+
     #[test]
     fn columns_preserve_combining_text() {
         assert_eq!(wrap("か\u{3099}く你好", 2), ["か\u{3099}く", "你好"]);
