@@ -5,6 +5,8 @@ use serde_json::{Value, json};
 use std::{io::Cursor, time::Duration};
 use zeroize::Zeroizing;
 mod catalog;
+mod headers;
+pub use headers::{CustomHeader, validate_headers};
 mod protocol;
 pub use protocol::{ANTHROPIC_BASE_URL, OPENAI_BASE_URL, Protocol};
 mod translation;
@@ -29,6 +31,8 @@ pub enum Error {
     Address,
     #[snafu(display("请填写有效的 API 密钥"))]
     Key,
+    #[snafu(display("第 {row} 个自定义请求头：{reason}"))]
+    Header { row: usize, reason: &'static str },
     #[snafu(display("AI 服务网络错误：{source}"))]
     Http { source: reqwest::Error },
     #[snafu(display("AI 服务请求失败（HTTP {status}）：{message}"))]
@@ -58,6 +62,7 @@ pub struct Config {
     pub protocol: Protocol,
     pub base_url: String,
     pub key: Zeroizing<String>,
+    pub headers: Vec<CustomHeader>,
     pub vision_model: String,
     pub text_model: String,
 }
@@ -74,6 +79,7 @@ pub struct Client {
     endpoint: reqwest::Url,
     http: reqwest::blocking::Client,
     key: Zeroizing<String>,
+    headers: Vec<CustomHeader>,
     vision: String,
     text: String,
     vision_checked: bool,
@@ -84,11 +90,13 @@ impl Client {
             protocol,
             base_url,
             key,
+            headers,
             vision_model: vision,
             text_model: text,
         } = config;
         let endpoint = protocol.request_url(&base_url, &key)?;
         let http = reqwest::blocking::Client::builder()
+            .default_headers(headers::header_map(&headers)?)
             // Custom authentication headers must never follow a redirect.
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(90))
@@ -99,6 +107,7 @@ impl Client {
             endpoint,
             http,
             key,
+            headers,
             vision,
             text,
             vision_checked: false,
@@ -198,13 +207,18 @@ impl Client {
             let detail = value["error"]["message"]
                 .as_str()
                 .unwrap_or("服务商拒绝了请求");
-            let redacted;
-            let detail = if self.key.is_empty() {
-                detail
-            } else {
-                redacted = detail.replace(self.key.as_str(), "[REDACTED]");
-                &redacted
-            };
+            let mut secrets = self
+                .headers
+                .iter()
+                .map(|h| h.value.as_str())
+                .chain(std::iter::once(self.key.as_str()))
+                .filter(|v| !v.is_empty())
+                .collect::<Vec<_>>();
+            secrets.sort_by_key(|v| std::cmp::Reverse(v.len()));
+            let mut detail = detail.to_owned();
+            for value in secrets {
+                detail = detail.replace(value, "[REDACTED]");
+            }
             let message = detail.chars().take(300).collect();
             return Err(Error::Response {
                 status: status.as_u16(),
@@ -303,6 +317,7 @@ mod tests {
             protocol: Protocol::OpenAi,
             base_url: format!("http://{address}/v1/"),
             key: Zeroizing::new("test-key".into()),
+            headers: Vec::new(),
             vision_model: "vision-test".into(),
             text_model: "text-test".into(),
         })

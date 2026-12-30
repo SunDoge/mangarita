@@ -48,7 +48,13 @@ impl Template {
     }
 }
 
+pub(super) struct HeaderDraft {
+    pub name: String,
+    pub value: TextBuffer,
+}
+
 pub(super) struct Draft {
+    pub headers: Vec<HeaderDraft>,
     pub name: String,
     pub template: Template,
     pub base_url: String,
@@ -73,10 +79,32 @@ impl Draft {
             base_url: provider.base_url.clone(),
             model: provider.model.clone(),
             key,
+            headers: provider
+                .headers
+                .iter()
+                .map(|h| {
+                    let value = TextBuffer::secret();
+                    value.set(h.value.clone());
+                    HeaderDraft {
+                        name: h.name.clone(),
+                        value,
+                    }
+                })
+                .collect(),
             editing: Some(index),
             focus_first: true,
             catalog: Catalog::for_template(template),
         }
+    }
+
+    pub fn custom_headers(&self) -> Vec<manga_ai::CustomHeader> {
+        self.headers
+            .iter()
+            .map(|h| manga_ai::CustomHeader {
+                name: h.name.trim().into(),
+                value: h.value.with_value(|s| Zeroizing::new(s.trim().to_owned())),
+            })
+            .collect()
     }
 
     fn entry(&self) -> Provider {
@@ -90,6 +118,7 @@ impl Draft {
             protocol: self.template.protocol(),
             base_url: self.base_url.trim().trim_end_matches('/').into(),
             model: self.model.trim().into(),
+            headers: self.custom_headers(),
             api_key: self.key.with_value(|s| Zeroizing::new(s.trim().to_owned())),
         }
     }
@@ -108,9 +137,15 @@ impl ProviderEditor {
         }
         for entry in self.saved.entries() {
             mask(&entry.api_key);
+            for header in &entry.headers {
+                mask(&header.value);
+            }
         }
         if let Some(Dialog::Form(draft)) = &self.dialog {
-            draft.key.with_value(mask);
+            draft.key.with_value(&mut mask);
+            for header in &draft.headers {
+                header.value.with_value(&mut mask);
+            }
         }
         text
     }
@@ -135,6 +170,7 @@ impl ProviderEditor {
         self.error = None;
         if let Some(Dialog::Form(draft)) = &mut dialog
             && draft.template == Template::Preset(Preset::OPENROUTER)
+            && draft.headers.is_empty()
             && self.wake.is_some()
         {
             draft.lookup_models(self.wake.as_ref(), None, false);
@@ -195,6 +231,7 @@ impl ProviderEditor {
             base_url: base_url.into(),
             model: model.into(),
             key: TextBuffer::secret(),
+            headers: Vec::new(),
             editing,
             focus_first: true,
             catalog: Catalog::for_template(template),
@@ -269,6 +306,7 @@ impl ProviderEditor {
             base_url: provider.base_url.clone(),
             text_model: provider.model.clone(),
             vision_model: provider.model.clone(),
+            headers: provider.headers.clone(),
             key,
         })
     }

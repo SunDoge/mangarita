@@ -951,7 +951,7 @@ mod tests {
             let (mut socket, _) = listener.accept().unwrap();
             let (headers, _) = request(&mut socket);
             assert!(headers.contains("x-api-key: test-key"));
-            let body = r#"{"error":{"message":"invalid test-key"}}"#;
+            let body = r#"{"error":{"message":"invalid test-key hidden-project"}}"#;
             write!(socket,
                 "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://{address}/redirect\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
@@ -962,6 +962,10 @@ mod tests {
             base_url: format!("http://{address}"),
             key: zeroize::Zeroizing::new("test-key".into()),
             text_model: "text".into(),
+            headers: vec![manga_ai::CustomHeader {
+                name: "X-Project".into(),
+                value: zeroize::Zeroizing::new("hidden-project".into()),
+            }],
             vision_model: "vision".into(),
         })
         .unwrap();
@@ -973,6 +977,7 @@ mod tests {
         ));
         assert!(error.to_string().contains("[REDACTED]"));
         assert!(!error.to_string().contains("test-key"));
+        assert!(!error.to_string().contains("hidden-project"));
     }
 
     #[test]
@@ -1038,6 +1043,10 @@ mod tests {
                         protocol,
                         key: zeroize::Zeroizing::new("test-key".into()),
                         base_url: format!("http://{address}/v1"),
+                        headers: vec![manga_ai::CustomHeader {
+                            name: "X-Project".into(),
+                            value: zeroize::Zeroizing::new("test-project".into()),
+                        }],
                         vision_model: "vision-test".into(),
                         text_model: "text-test".into(),
                     }),
@@ -1063,6 +1072,7 @@ mod tests {
         assert!(request.get("thinking").is_none());
         assert!(request.get("reasoning").is_none());
         assert!(request.get("response_format").is_none());
+        assert!(headers.contains("x-project: test-project"));
         let prompt = match protocol {
             Protocol::OpenAi => {
                 assert!(headers.starts_with("post /v1/chat/completions "));

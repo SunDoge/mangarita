@@ -327,3 +327,34 @@ fn a_custom_service_using_an_official_address_stays_editable_after_restart() {
     assert_eq!(draft(&ui).name, "Manual");
     assert!(ui.find("API 地址").is_some());
 }
+
+#[test]
+fn duplicate_header_names_keep_the_form_open_and_allow_correction() {
+    let root = tempfile::tempdir().unwrap();
+    let mut ui = editor(root.path());
+    add(&mut ui, "Anthropic");
+    for (n, name, value) in [
+        (1, "X-Project", "first-value"),
+        (2, "x-project", "second-value"),
+    ] {
+        click(&mut ui, "添加请求头");
+        replace(&mut ui, &format!("请求头名称 {n}"), name);
+        replace(&mut ui, &format!("请求头值 {n}"), value);
+    }
+    click(&mut ui, "添加");
+    assert!(
+        ui.view()
+            .providers
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("名称重复")
+    );
+    assert!(!root.path().join("credentials.json").exists());
+    click(&mut ui, "删除请求头 1");
+    click(&mut ui, "添加");
+    wait(&mut ui);
+    let headers = &ui.view().providers.saved.active().unwrap().headers;
+    assert_eq!(headers.len(), 1);
+    assert_eq!(headers[0].value.as_str(), "second-value");
+}

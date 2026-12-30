@@ -26,6 +26,7 @@ fn lookup(ui: &mut TreeTester<Workspace>) -> (mpsc::Sender<()>, std::thread::Joi
                 .iter()
                 .any(|line| line == "authorization: Bearer fixture-key")
         );
+        assert!(request.iter().any(|line| line == "x-project: Test-Project"));
         started.send(()).unwrap();
         done.recv_timeout(Duration::from_secs(5)).unwrap();
         let data = r#"{"data":[{"id":"a/beta"},{"id":"a/flash"}]}"#;
@@ -35,6 +36,13 @@ fn lookup(ui: &mut TreeTester<Workspace>) -> (mpsc::Sender<()>, std::thread::Joi
     replace(ui, "服务商名称", "Proxy");
     replace(ui, "API 地址", &base);
     replace(ui, "API 密钥", "fixture-key");
+    click(ui, "添加请求头");
+    replace(ui, "请求头名称 1", "X-Project");
+    replace(ui, "请求头值 1", "Test-Project");
+    assert_eq!(
+        ui.view().providers.redact("echo Test-Project"),
+        "echo [REDACTED]"
+    );
     click(ui, "获取模型");
     received.recv_timeout(Duration::from_secs(5)).unwrap();
     assert!(draft(ui).catalog.loading());
@@ -72,6 +80,19 @@ fn listing_models_keeps_the_form_live_and_preserves_the_entered_value() {
     let active = ui.view().providers.api().unwrap();
     assert_eq!(active.text_model, "a/flash");
     assert_eq!(active.key.as_str(), "fixture-key");
+    assert_eq!(active.headers[0].value.as_str(), "Test-Project");
+    let saved =
+        settings::Providers::load(&ui.view().paths.as_ref().unwrap().credentials_file()).unwrap();
+    assert_eq!(saved.active().unwrap().headers[0].name, "X-Project");
+    assert_eq!(
+        ui.view().providers.redact("echo Test-Project"),
+        "echo [REDACTED]"
+    );
+    click_named(&mut ui, SemanticRole::Button, "编辑 Proxy");
+    click(&mut ui, "删除请求头 1");
+    click(&mut ui, "保存");
+    wait(&mut ui);
+    assert!(ui.view().providers.api().unwrap().headers.is_empty());
 }
 
 #[test]
@@ -81,6 +102,7 @@ fn changing_the_endpoint_invalidates_a_pending_catalogue_and_its_key() {
     let (finish, server) = lookup(&mut ui);
     replace(&mut ui, "API 地址", "http://localhost:4321/v1");
     assert!(draft(&ui).key.is_empty());
+    assert!(draft(&ui).headers.is_empty());
     assert!(!draft(&ui).catalog.loading());
     finish.send(()).unwrap();
     server.join().unwrap();
