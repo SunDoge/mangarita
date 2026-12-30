@@ -1,6 +1,6 @@
 use super::preferences::settings_input;
 use super::*;
-use crate::providers::{Dialog, Draft, Template};
+use crate::providers::{Dialog, Draft, HeaderDraft, Template};
 use manga_ai::Protocol;
 use settings::Preset;
 
@@ -42,7 +42,7 @@ impl ProviderDialog<'_> {
                 match dialog {
                     Dialog::Choose { editing } => {
                         if editing.is_some() {
-                            TextRole::Body.text("更换类型后需重新填写密钥，保存后生效。").color(Color::Muted).show(ui);
+                            TextRole::Body.text("更换类型后需重新填写密钥和请求头，保存后生效。").color(Color::Muted).show(ui);
                         }
                         action = template_picker(ui).map(Action::Configure);
                     }
@@ -162,6 +162,7 @@ fn provider_form(ui: &mut Ui<'_>, draft: &mut Draft, busy: bool) -> Option<Actio
             && settings_input(ui, "API 地址", &mut draft.base_url, "https://example.com/v1", busy)
         {
             draft.key.clear();
+            draft.headers.clear();
             draft.reset_catalog();
         }
         field("API 密钥").show(ui, |ui| {
@@ -184,6 +185,52 @@ fn provider_form(ui: &mut Ui<'_>, draft: &mut Draft, busy: bool) -> Option<Actio
     if let Some(message) = &draft.catalog.error {
         TextRole::Caption.text(message.as_str()).color(Color::Danger).show(ui);
     }
-    TextRole::Caption.text("密钥以明文保存在本机。").color(Color::Muted).show(ui);
+    header_editor(ui, draft, busy);
+    TextRole::Caption.text("密钥和请求头以明文保存在本机。").color(Color::Muted).show(ui);
     action
+}
+
+#[component]
+#[rustfmt::skip]
+fn header_editor(ui: &mut Ui<'_>, draft: &mut Draft, busy: bool) {
+    let mut changed = false;
+    row().width_full().align(Align::Center).gap(8.).show(ui, |ui| {
+        TextRole::Headline.text("自定义请求头").grow(1.).show(ui);
+        if nova::button("添加请求头").ghost().icon(&icons::PLUS).disabled(busy).show(ui).clicked() {
+            draft.headers.push(HeaderDraft { name: String::new(), value: TextBuffer::secret() });
+            changed = true;
+        }
+    });
+    if draft.headers.is_empty() {
+        return;
+    }
+    let mut remove = None;
+    let height = draft.headers.len().min(3) as f32 * 42.;
+    scroll().width_full().height(height).show(ui, |ui| {
+        column().width_full().show(ui, |ui| {
+            for (i, header) in draft.headers.iter_mut().enumerate() {
+                let n = i + 1;
+                row().key(format!("header-{n}")).width_full().height(42.).align(Align::Center).gap(6.).show(ui, |ui| {
+                    changed |= nova::field(text_input(format!("请求头名称 {n}"), &mut header.name))
+                        .placeholder("名称，如 X-Project").width(0.).grow(1.).disabled(busy).show(ui).changed();
+                    changed |= nova::field(password_input(format!("请求头值 {n}"), &header.value))
+                        .placeholder("值").width(0.).grow(1.).disabled(busy).show(ui).changed();
+                    if nova::icon_button(format!("删除请求头 {n}")).tooltip("删除请求头")
+                        .disabled(busy).show_children(ui, |ui| {
+                            icon(&icons::TRASH).size(nova::ICON_SIZE, nova::ICON_SIZE).color(Color::Muted).show(ui);
+                        }).clicked()
+                    {
+                        remove = Some(i);
+                    }
+                });
+            }
+        });
+    });
+    if let Some(i) = remove {
+        draft.headers.remove(i);
+        changed = true;
+    }
+    if changed {
+        draft.reset_catalog();
+    }
 }

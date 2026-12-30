@@ -38,6 +38,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         protocol: manga_ai::Protocol::OpenAi,
         base_url: manga_ai::OPENROUTER_BASE_URL.into(),
         key: zeroize::Zeroizing::new(std::env::var("OPENROUTER_API_KEY")?),
+        headers: Vec::new(),
         vision_model: manga_ai::OPENROUTER_VISION_MODEL.into(),
         text_model: manga_ai::OPENROUTER_TEXT_MODEL.into(),
     })?;

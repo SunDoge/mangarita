@@ -23,6 +23,8 @@ pub struct Provider {
     pub model: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub api_key: Zeroizing<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub headers: Vec<manga_ai::CustomHeader>,
 }
 
 /// A shortcut for creating a connection. Persist the actual model and endpoint,
@@ -76,6 +78,7 @@ impl Preset {
             base_url: self.base_url.into(),
             model: self.model.into(),
             api_key: Zeroizing::default(),
+            headers: Vec::new(),
         }
     }
 }
@@ -192,6 +195,7 @@ impl Providers {
                 reason: "请填写模型 ID。",
             });
         }
+        manga_ai::validate_headers(&entry.headers).map_err(|source| Error::Api { source })?;
         // A blank key is a deliberate way to remove a saved credential.
         if entry.api_key.is_empty() {
             entry.protocol.endpoint(&entry.base_url)

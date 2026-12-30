@@ -52,6 +52,15 @@ impl Protocol {
     }
 
     pub fn list_models(self, base: &str, key: &str) -> Result<Vec<ModelInfo>, Error> {
+        self.list_models_with_headers(base, key, &[])
+    }
+
+    pub fn list_models_with_headers(
+        self,
+        base: &str,
+        key: &str,
+        headers: &[crate::CustomHeader],
+    ) -> Result<Vec<ModelInfo>, Error> {
         let url = self.models_url(base, key)?;
         let key = if url.as_str() == format!("{OPENROUTER_BASE_URL}/models") {
             // OpenRouter's public catalogue does not need a credential.
@@ -60,6 +69,7 @@ impl Protocol {
             key
         };
         let http = reqwest::blocking::Client::builder()
+            .default_headers(crate::headers::header_map(headers)?)
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(12))
             .connect_timeout(Duration::from_secs(5))

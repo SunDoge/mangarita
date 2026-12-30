@@ -96,12 +96,13 @@ impl Draft {
             self.catalog.error = Some(err.to_string());
             return;
         }
+        let headers = self.custom_headers();
         let lookup = Lookup::new(
             || (),
             move |_, (), cx| {
                 cx.emit(
                     protocol
-                        .list_models(&base, &key)
+                        .list_models_with_headers(&base, &key, &headers)
                         .map_err(|error| error.to_string()),
                 );
             },
